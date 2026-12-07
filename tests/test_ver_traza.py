@@ -59,6 +59,26 @@ def test_resumen_muestra_plan_faltantes_y_verificacion(tmp_path):
     assert "[5] verificación: aprobó" in texto
 
 
+def test_resumen_no_corta_lo_que_explica_una_decision(tmp_path):
+    r = Registro(tmp_path, "rec-001")
+    largo = "revisar todas las candidatas en orden, " * 8 + "y elegir la primera que no pida comprar"
+    r.evento("plan", paso=1, ok=True, plan={"criterio": largo})
+    r.evento("llamada_herramienta", paso=1, id="p1-1", nombre="buscar_recetas", argumentos={"contiene": ["huevo"]})
+    r.evento("resultado_herramienta", paso=1, id="p1-1", ok=True, truncado=False, caracteres=300, duracion_ms=3,
+             contenido='{"total": 1163, "recetas": [{"posicion": 1, "id": 4360, "nombre": "bolitas de carne", '
+                       '"minutos": 10}, {"posicion": 2, "id": 8477, "nombre": "huevos mollet", "minutos": 12}]}')
+    r.evento("llamada_herramienta", paso=2, id="p2-1", nombre="buscar_recetas", argumentos={"dieta": "x"})
+    r.evento("resultado_herramienta", paso=2, id="p2-1", ok=False, truncado=False, caracteres=300, duracion_ms=3,
+             contenido='{"error": "' + "argumento que no existe, " * 10 + 'final del mensaje"}')
+    texto = ver_traza.resumen(r.ruta, ancho=80)
+    assert all(len(linea) <= 80 for linea in texto.splitlines())
+    assert "…" not in texto
+    assert "elegir la primera que no pida comprar" in texto
+    assert "[1] ← ok · 1163 recetas, se ven 2 (la 1 es la más rápida):" in texto
+    assert "\n    2. huevos mollet · id 8477 · 12 min" in texto
+    assert "[2] ← ERROR: argumento que no existe" in texto and "final del mensaje" in texto
+
+
 def test_resumen_avisa_si_el_plan_no_salio(tmp_path):
     texto = ver_traza.resumen(_traza_recetas(tmp_path, plan_ok=False))
     assert "[1] plan: NO SALIÓ (el plan no es JSON válido) · sigue sin plan" in texto
