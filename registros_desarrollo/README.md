@@ -32,13 +32,3 @@ agente: todas las corridas las hicimos nosotros en Colab, y el asistente leyó l
 | 23/11 | Correr las tandas en paralelo entre cuentas | Una cola de tandas en el notebook 04 en lugar de un reparto fijo por persona; confirmar la toma a los 30 s, después de ver una tanda duplicada en `dev-v2__base` | Un reparto de tandas por cuenta armado a mano, que el asistente había propuesto antes de ver el notebook 04 |
 | 23/11 | Antes del tag `medicion-v1` | Un log de Ollama por sesión; la GPU de cada sesión guardada en la tanda | — |
 | 24/11 | Cierre | Copia de las 58 corridas reportadas al repo, README, notebook de demo, cierre del decision log y borrador del informe | — |
-
-## Qué conviene saber al leer el código
-
-- **Lo que propuso el asistente y corregimos.** El asistente sugirió en un momento usar varias cuentas de
-  Colab por persona para paralelizar, y él mismo advirtió que eso puede ir contra los términos de Colab.
-- **Lo que el asistente escribió y revisamos a mano.** Las respuestas esperadas de las tareas las calcula un
-  script (`factibilidad/borrador_respuestas.py`), y la revisión manual de las equivalencias de unidades
-  está registrada en `datos/normalizacion/revision_equivalencias_2026-11-13_aprobada.csv`.
-- **El informe.** El asistente escribió un borrador a partir de las tablas del notebook 05 y del decision
-  log. El grupo lo revisa y es responsable de cada afirmación.
