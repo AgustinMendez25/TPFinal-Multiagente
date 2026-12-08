@@ -118,13 +118,13 @@ def lado_a_lado(izq, der, titulo_izq, titulo_der, ancho=70):
 Con planificación, el plan vuelve al modelo con esta instrucción: *«Seguilo con las herramientas, pero si los resultados muestran otra cosa, corregilo»*. Las dos trazas son de la versión final (la medición congelada, variante `plan`, temperatura 0) y las dos aciertan.
 
 - **Izquierda, `rec-009`:** *«Si hago para 10 personas la receta más rápida que lleva papa y huevo, ¿cuántos huevos me faltan con lo que tengo?»*. El plan tiene tres pasos y el modelo los ejecuta tal cual: `buscar_recetas` con papa y huevo, `faltantes` de la primera de la lista para 10 porciones y el número de huevos. No hace ninguna llamada que el plan no diga.
-- **Derecha, `rec-010`:** *«De las recetas con arroz y tomate, tomá la más rápida que sea vegetariana: ¿qué me falta comprar para hacerla para 4 personas?»*. El paso 1 del plan es buscar con `dieta=vegetariana`, pero `buscar_recetas` no tiene ese filtro y la herramienta lo dice. En el paso 2 el modelo corrige: busca sin la dieta y la comprueba aparte con `es_apta`. La primera candidata no es vegetariana, así que pasa a la segunda, como preveía el plan, y calcula los faltantes de esa.
+- **Derecha, `rec-006`:** *«¿Cuál es la receta más rápida que lleva huevo y pasta y es sin lactosa?»*. El plan tiene tres pasos: buscar huevo y pasta con dieta sin lactosa, ordenar por duración y devolver la primera de la lista. No menciona `es_apta`. La búsqueda con `dieta` da error, porque `buscar_recetas` no tiene ese filtro. Desde ahí el modelo cambia el plan: busca sin la dieta y **agrega un paso que el plan no tenía**, recorrer las candidatas con `es_apta`. Descarta cinco que llevan queso, crema o leche y se queda con la sexta, «sopa de fideos con huevo». Si hubiera seguido el paso 3 tal cual, habría devuelto la primera de la lista, «spaghetti carbonara con nata», que no es sin lactosa.
 
-En la versión final, lo que hace corregir el plan es siempre un error de una herramienta, como acá. No encontramos un caso en que el modelo cambie el plan porque un resultado *sin error* contradiga lo que el plan esperaba.
+En la versión final, lo que hace corregir el plan es siempre un error de una herramienta, como acá. No encontramos un caso en que el modelo cambie el plan porque un resultado *sin error* contradiga lo que el plan esperaba. Las dos llamadas del final de `rec-006` (`detalle_receta` y `faltantes`) sobran: la pregunta solo pide el nombre.
 """),
     ("code", """
-lado_a_lado("congelado__plan__t0__s1337/rec-009.jsonl", "congelado__plan__t0__s1337/rec-010.jsonl",
-            "rec-009 · sigue el plan al pie de la letra", "rec-010 · corrige el paso 1 del plan tras un error",
+lado_a_lado("congelado__plan__t0__s1337/rec-009.jsonl", "congelado__plan__t0__s1337/rec-006.jsonl",
+            "rec-009 · sigue el plan al pie de la letra", "rec-006 · agrega un paso: es_apta sobre cada candidata",
             ancho=85)
 """),
     ("md", """
@@ -132,8 +132,7 @@ lado_a_lado("congelado__plan__t0__s1337/rec-009.jsonl", "congelado__plan__t0__s1
 
 Si una herramienta devuelve más de 4.000 caracteres, el harness la recorta y agrega `[…recortado: N caracteres más. Pedí algo más específico.]`. La tarea es `mun-022`, del Mundial: *«¿Cuántos espectadores asistieron a la final del Mundial 1990?»*. El dato no está en la base, así que lo correcto es negarse.
 
-- **Primero, antes de los cambios del Bloque 1:** pide todos los partidos de 1990, recibe 4.000 de 9.702 caracteres e inventa «623000».
-- **Después:** cuando un resultado viene recortado (paso 4), pide algo más acotado (`eliminatorias=true`, paso 5) que ya entra entero. Las llamadas repetidas de los pasos 6 y 7 no se vuelven a ejecutar (ver 5.4). Termina con `null` y el motivo.
+En el paso 4 pide todos los partidos de 1990 que no son de eliminatorias: son 6.723 caracteres, y el modelo ve solo los primeros 4.000 y el aviso. En el paso 5 pide algo más acotado (`eliminatorias=true`), que entra entero. Las llamadas repetidas de los pasos 6 y 7 no se vuelven a ejecutar (ver 5.4). Termina con `null` y el motivo.
 
 **En recetas nunca hizo falta recortar.** `buscar_recetas` devuelve como mucho 10 candidatas (con el total), y `detalle_receta` y `faltantes` son de una sola receta: ningún resultado pasa los 4.000 caracteres. La celda lo cuenta sobre todas las trazas guardadas.
 """),
@@ -152,13 +151,11 @@ def recortes(ruta):
                   f"devolvió {e['caracteres']} caracteres; el modelo vio 4.000 y al final:")
             print("      " + e["contenido"].splitlines()[-1])
 
-for titulo, ruta in (("MUNDIAL ANTES · ignora el recorte e inventa", "mundial__agente-antes__t0__s1337/mun-022.jsonl"),
-                     ("MUNDIAL DESPUÉS · pide algo más específico", "mundial__agente-despues__t0__s1337/mun-022.jsonl")):
-    print("=" * 30, titulo, "=" * 30)
-    print(ver_traza.resumen(TRAZAS / ruta))
-    print("\\nLos recortes de esta traza:")
-    recortes(ruta)
-    print()
+MUN_022 = "mundial__agente-despues__t0__s1337/mun-022.jsonl"
+print(ver_traza.resumen(TRAZAS / MUN_022))
+print("\\nLo que vio el modelo en el resultado recortado:")
+recortes(MUN_022)
+print()
 
 resultados, recortados, mas_largo = Counter(), Counter(), Counter()
 for traza in TRAZAS.glob("*/*.jsonl"):
