@@ -4,6 +4,8 @@ import textwrap
 from itertools import zip_longest
 from pathlib import Path
 
+from harness.bucle import RECORDATORIO
+
 
 def _corto(texto, ancho: int) -> str:
     texto = " ".join(str(texto).split())
@@ -116,7 +118,9 @@ def _linea(e: dict, ancho: int, herramienta: str | None = None) -> str:
     if tipo == "reintento_modelo":
         return f"{pre}reintento {e['intento']}: {_corto(e['motivo'], ancho)}"
     if tipo == "sin_llamadas":
-        return f"{pre}sin llamadas, escribió: {_corto(e['texto'], ancho)}"
+        # la traza no guarda el recordatorio, pero el loop lo manda siempre justo después (harness/bucle.py)
+        return (f"{pre}sin llamadas, escribió: {_corto(e['texto'], ancho)}\n"
+                + _partido(f"{pre}← recordatorio: {RECORDATORIO}", ancho))
     if tipo == "llamada_rescatada":
         return f"{pre}llamada rescatada del texto: {_corto(e['texto'], ancho)}"
     if tipo == "plan":

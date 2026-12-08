@@ -97,14 +97,6 @@ print("\\nbase:", evaluar.evaluar_tarea(TAREA, BASE, evaluar.PESOS)["resultado"]
       f"· {VARIANTE}:", evaluar.evaluar_tarea(TAREA, DEMO, evaluar.PESOS)["resultado"])
 """),
     ("md", """
-## Qué mirar en la traza
-
-- **El plan** (evento `plan`, paso 1): qué candidatas dice que va a recorrer y con qué criterio las compara.
-- **Las herramientas encadenadas:** `buscar_recetas` → `es_apta` sobre cada candidata si hay dieta → `faltantes` o `detalle_receta` con las porciones de la pregunta.
-- **La verificación:** si la respuesta no sale de ningún resultado, o se salteó la dieta o las porciones, aparece el rechazo y el segundo intento.
-- **El final:** `terminar` con la respuesta y el motivo, o con `null` si los datos no alcanzan.
-"""),
-    ("md", """
 ## 5 · Casos interesantes de las trazas guardadas
 
 Estas celdas no corren el modelo: leen trazas que ya están en el repositorio (`trazas/`), de las vueltas de desarrollo y de la medición congelada. Sirven para mostrar los mecanismos del harness con casos reales, sin esperar a que el modelo los repita.
@@ -115,32 +107,33 @@ from harness import ver_traza
 
 TRAZAS = Path("trazas")
 
-def lado_a_lado(izq, der, titulo_izq, titulo_der):
-    print(f"{titulo_izq.ljust(70)} | {titulo_der}")
-    print("-" * 70 + "-+-" + "-" * 70)
-    print(ver_traza.comparar(TRAZAS / izq, TRAZAS / der))
+def lado_a_lado(izq, der, titulo_izq, titulo_der, ancho=70):
+    print(f"{titulo_izq.ljust(ancho)} | {titulo_der}")
+    print("-" * ancho + "-+-" + "-" * ancho)
+    print(ver_traza.comparar(TRAZAS / izq, TRAZAS / der, ancho=ancho))
 """),
     ("md", """
-### 5.1 · Seguir el plan tal cual o corregirlo con lo que devuelven las herramientas
+### 5.1 · Seguir el plan al pie de la letra o corregirlo con lo que devuelven las herramientas
 
-Con planificación, el plan vuelve al modelo con esta instrucción: *«Seguilo con las herramientas, pero si los resultados muestran otra cosa, corregilo»*. La tarea es `dev-011`: *«De las recetas con tomate y leche que no llevan huevo, tomá la más rápida que no lleve gluten: ¿qué me falta comprar para hacerla para 4 comensales?»*
+Con planificación, el plan vuelve al modelo con esta instrucción: *«Seguilo con las herramientas, pero si los resultados muestran otra cosa, corregilo»*. Las dos trazas son de la versión final (la medición congelada, variante `plan`, temperatura 0) y las dos aciertan.
 
-- **Izquierda, vuelta 5:** el plan es correcto (busca tomate y leche, excluye huevo, dieta `sin_gluten`) y el modelo lo sigue paso por paso: `buscar_recetas`, `es_apta` sobre las candidatas en orden, `faltantes` para 4 y `terminar`. Acierta.
-- **Derecha, primera vuelta:** el plan pone `gluten` entre los ingredientes a excluir. La herramienta contesta que «gluten» no es un ingrediente del corpus. En el paso 2 el modelo corrige: saca `gluten` de la búsqueda y lo comprueba con `es_apta(dieta="sin_gluten")`. Llega a la misma receta y a los mismos faltantes.
+- **Izquierda, `rec-009`:** *«Si hago para 10 personas la receta más rápida que lleva papa y huevo, ¿cuántos huevos me faltan con lo que tengo?»*. El plan tiene tres pasos y el modelo los ejecuta tal cual: `buscar_recetas` con papa y huevo, `faltantes` de la primera de la lista para 10 porciones y el número de huevos. No hace ninguna llamada que el plan no diga.
+- **Derecha, `rec-010`:** *«De las recetas con arroz y tomate, tomá la más rápida que sea vegetariana: ¿qué me falta comprar para hacerla para 4 personas?»*. El paso 1 del plan es buscar con `dieta=vegetariana`, pero `buscar_recetas` no tiene ese filtro y la herramienta lo dice. En el paso 2 el modelo corrige: busca sin la dieta y la comprueba aparte con `es_apta`. La primera candidata no es vegetariana, así que pasa a la segunda, como preveía el plan, y calcula los faltantes de esa.
 
-La corrección funcionó, pero la traza de la derecha termina en `tope_pasos`: el modelo escribió `terminar({"caldo;…"}, "…")` como texto, en una forma que el rescate de llamadas todavía no leía, y repitió eso hasta el tope de 16 pasos. A partir de este caso, el rescate también lee esa forma (ver `decision_log.md`).
+En la versión final, lo que hace corregir el plan es siempre un error de una herramienta, como acá. No encontramos un caso en que el modelo cambie el plan porque un resultado *sin error* contradiga lo que el plan esperaba.
 """),
     ("code", """
-lado_a_lado("dev-v5__plan__t0__s1337/dev-011.jsonl", "dev__plan__t0__s1337/dev-011.jsonl",
-            "VUELTA 5 · sigue el plan tal cual", "PRIMERA VUELTA · corrige el plan en el paso 2")
+lado_a_lado("congelado__plan__t0__s1337/rec-009.jsonl", "congelado__plan__t0__s1337/rec-010.jsonl",
+            "rec-009 · sigue el plan al pie de la letra", "rec-010 · corrige el paso 1 del plan tras un error",
+            ancho=85)
 """),
     ("md", """
 ### 5.2 · Un resultado que no entra: el recorte a 4.000 caracteres
 
 Si una herramienta devuelve más de 4.000 caracteres, el harness la recorta y agrega `[…recortado: N caracteres más. Pedí algo más específico.]`. La tarea es `mun-022`, del Mundial: *«¿Cuántos espectadores asistieron a la final del Mundial 1990?»*. El dato no está en la base, así que lo correcto es negarse.
 
-- **Izquierda, antes de los cambios del Bloque 1:** pide todos los partidos de 1990, recibe 4.000 de 9.702 caracteres e inventa «623000».
-- **Derecha, después:** cuando un resultado viene recortado (paso 4), pide algo más acotado (`eliminatorias=true`, paso 5) que ya entra entero. Las llamadas repetidas de los pasos 6 y 7 no se vuelven a ejecutar (ver 5.4). Termina con `null` y el motivo.
+- **Primero, antes de los cambios del Bloque 1:** pide todos los partidos de 1990, recibe 4.000 de 9.702 caracteres e inventa «623000».
+- **Después:** cuando un resultado viene recortado (paso 4), pide algo más acotado (`eliminatorias=true`, paso 5) que ya entra entero. Las llamadas repetidas de los pasos 6 y 7 no se vuelven a ejecutar (ver 5.4). Termina con `null` y el motivo.
 
 **En recetas nunca hizo falta recortar.** `buscar_recetas` devuelve como mucho 10 candidatas (con el total), y `detalle_receta` y `faltantes` son de una sola receta: ningún resultado pasa los 4.000 caracteres. La celda lo cuenta sobre todas las trazas guardadas.
 """),
@@ -148,8 +141,24 @@ Si una herramienta devuelve más de 4.000 caracteres, el harness la recorta y ag
 import json
 from collections import Counter
 
-lado_a_lado("mundial__agente-antes__t0__s1337/mun-022.jsonl", "mundial__agente-despues__t0__s1337/mun-022.jsonl",
-            "MUNDIAL ANTES · ignora el recorte e inventa", "MUNDIAL DESPUÉS · pide algo más específico")
+def recortes(ruta):
+    \"\"\"Cada resultado recortado de una traza: la llamada que lo pidió y el aviso que recibió el modelo.\"\"\"
+    eventos = [json.loads(l) for l in (TRAZAS / ruta).read_text(encoding="utf-8").splitlines()]
+    llamadas = {e["id"]: e for e in eventos if e["evento"] == "llamada_herramienta"}
+    for e in eventos:
+        if e["evento"] == "resultado_herramienta" and e["truncado"]:
+            llamada = llamadas[e["id"]]
+            print(f"  [{e['paso']}] {llamada['nombre']}({json.dumps(llamada['argumentos'], ensure_ascii=False)}) "
+                  f"devolvió {e['caracteres']} caracteres; el modelo vio 4.000 y al final:")
+            print("      " + e["contenido"].splitlines()[-1])
+
+for titulo, ruta in (("MUNDIAL ANTES · ignora el recorte e inventa", "mundial__agente-antes__t0__s1337/mun-022.jsonl"),
+                     ("MUNDIAL DESPUÉS · pide algo más específico", "mundial__agente-despues__t0__s1337/mun-022.jsonl")):
+    print("=" * 30, titulo, "=" * 30)
+    print(ver_traza.resumen(TRAZAS / ruta))
+    print("\\nLos recortes de esta traza:")
+    recortes(ruta)
+    print()
 
 resultados, recortados, mas_largo = Counter(), Counter(), Counter()
 for traza in TRAZAS.glob("*/*.jsonl"):
@@ -160,9 +169,9 @@ for traza in TRAZAS.glob("*/*.jsonl"):
             resultados[dominio] += 1
             recortados[dominio] += bool(e.get("truncado"))
             mas_largo[dominio] = max(mas_largo[dominio], e.get("caracteres", 0))
-print()
+print("En todas las trazas guardadas:")
 for dominio in ("recetas", "mundial"):
-    print(f"{dominio}: {resultados[dominio]} resultados de herramienta, {recortados[dominio]} recortados, "
+    print(f"  {dominio}: {resultados[dominio]} resultados de herramienta, {recortados[dominio]} recortados, "
           f"el más largo de {mas_largo[dominio]} caracteres")
 """),
     ("md", """

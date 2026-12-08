@@ -103,3 +103,14 @@ def test_resumen_muestra_el_plan_entero(tmp_path):
 def test_resumen_avisa_si_el_plan_no_salio(tmp_path):
     texto = ver_traza.resumen(_traza_recetas(tmp_path, plan_ok=False))
     assert "[1] plan: NO SALIÓ (el plan no es JSON válido) · sigue sin plan" in texto
+
+
+def test_resumen_muestra_el_recordatorio_tras_una_respuesta_sin_llamadas(tmp_path):
+    from harness.bucle import RECORDATORIO
+    r = Registro(tmp_path, "rec-017")
+    r.evento("corrida_inicio", modelo="qwen3:8b", config={"modelo": {"num_ctx": 8192}})
+    r.evento("sin_llamadas", paso=3, texto="1")
+    r.evento("corrida_fin", estado="respondida", respuesta="6", pasos=4, motivo="1 huevo por porción")
+    texto = ver_traza.resumen(r.ruta, ancho=400)
+    assert "[3] sin llamadas, escribió: 1" in texto
+    assert f"← recordatorio: {RECORDATORIO}" in texto
