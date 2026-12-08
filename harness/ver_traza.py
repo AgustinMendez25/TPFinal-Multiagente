@@ -46,10 +46,32 @@ def _plan(e: dict, ancho: int) -> str:
     if not e.get("ok"):
         return f"plan: NO SALIÓ ({_corto(e.get('error', ''), ancho)}) · sigue sin plan"
     plan = e.get("plan") or {}
-    etiquetas = {"candidatas": "candidatas", "criterio": "criterio", "cuando_parar": "cuándo parar"}
-    partes = [_partido(f"{nombre}: {plan[clave]}", ancho, inicio="    ", sangria=" " * (6 + len(nombre)))
-              for clave, nombre in etiquetas.items() if plan.get(clave)]
-    return "\n".join(["plan"] + partes)   # una línea por campo, partida si no entra
+
+    def campo(nombre, valor):          # una línea por campo, partida si no entra
+        return _partido(f"{nombre}: {valor}", ancho, inicio="    ", sangria=" " * (6 + len(nombre)))
+
+    partes = [campo(n, plan[c]) for c, n in (("candidatas", "candidatas"), ("criterio", "criterio")) if plan.get(c)]
+    pasos = plan.get("pasos")
+    if isinstance(pasos, list) and pasos:
+        partes.append("    pasos:")
+        partes += [_partido(f"{i}. {p}", ancho, inicio="      ", sangria="         ") for i, p in enumerate(pasos, 1)]
+    elif pasos:
+        partes.append(campo("pasos", pasos))
+    if plan.get("cuando_parar"):
+        partes.append(campo("cuándo parar", plan["cuando_parar"]))
+
+    def valor(v):
+        if v is None or v == []:
+            return "—"
+        return ", ".join(map(str, v)) if isinstance(v, list) else str(v)
+
+    campos = [(n, plan[c]) for c, n in (("buscar", "busca"), ("excluir", "excluye"), ("dieta", "dieta"),
+                                        ("porciones", "porciones"), ("receta_id", "receta")) if c in plan]
+    if campos:
+        partes.append(_partido(" · ".join(f"{n}: {valor(v)}" for n, v in campos), ancho, inicio="    ", sangria="      "))
+    if plan.get("se_puede_responder") is False:
+        partes.append("    se puede responder: no")
+    return "\n".join(["plan"] + partes)
 
 
 def _verificacion(e: dict, ancho: int) -> str:
@@ -68,8 +90,12 @@ def _linea(e: dict, ancho: int, herramienta: str | None = None) -> str:
         num_ctx = config.get("modelo", {}).get("num_ctx", config.get("num_ctx"))
         return f"INICIO {e['tarea']} · {e['modelo']} · num_ctx {num_ctx}"
     if tipo == "llamada_modelo":
-        extra = f" · escribió: {_corto(e['texto'], ancho // 2)}" if e.get("texto") else ""
-        return f"{pre}modelo · {e['tokens_entrada']} → {e['tokens_salida']} tokens · {e['duracion_ms'] / 1000:.1f} s{extra}"
+        cabeza = f"{pre}modelo · {e['tokens_entrada']} → {e['tokens_salida']} tokens · {e['duracion_ms'] / 1000:.1f} s"
+        if e.get("rol") == "planificador":   # el texto es el plan en JSON (recortado a 500): el evento plan lo trae entero
+            return f"{cabeza} · escribió el plan"
+        if not e.get("texto"):
+            return cabeza
+        return cabeza + " · escribió:\n" + _partido(e["texto"], ancho, inicio="    ")
     if tipo == "llamada_herramienta":
         argumentos = e["argumentos"] if isinstance(e["argumentos"], str) else json.dumps(e["argumentos"], ensure_ascii=False)
         return f"{pre}→ {e['nombre']}({argumentos})"

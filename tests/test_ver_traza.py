@@ -79,6 +79,27 @@ def test_resumen_no_corta_lo_que_explica_una_decision(tmp_path):
     assert "[2] ← ERROR: argumento que no existe" in texto and "final del mensaje" in texto
 
 
+def test_resumen_muestra_el_plan_entero(tmp_path):
+    r = Registro(tmp_path, "rec-016")
+    r.evento("llamada_modelo", paso=1, modelo="qwen3:8b", num_ctx=8192, tokens_entrada=1409, tokens_salida=215,
+             duracion_ms=7923, rol="planificador", texto='{"buscar": ["pollo", "vino"], "pasos": ["buscar_rec')
+    r.evento("plan", paso=1, ok=True, plan={
+        "buscar": ["pollo", "vino"], "excluir": [], "dieta": None, "porciones": 4, "receta_id": None,
+        "candidatas": "todas las recetas que contienen pollo y vino", "criterio": "elegir la de menos faltantes",
+        "pasos": ["buscar_recetas(contiene=[pollo, vino], excluye=[])",
+                  "para cada receta encontrada, llamar a faltantes(receta_id, 4)",
+                  "elegir la que tenga menos ingredientes por comprar"],
+        "cuando_parar": "cuando encontrar la receta que deja menos ingredientes por comprar",
+        "se_puede_responder": True})
+    texto = ver_traza.resumen(r.ruta)
+    assert "[1] modelo · 1409 → 215 tokens · 7.9 s · escribió el plan" in texto
+    assert "buscar_rec" not in texto.split("plan\n")[0]       # el JSON recortado no se repite
+    assert "    pasos:\n      1. buscar_recetas(contiene=[pollo, vino], excluye=[])\n" in texto
+    assert "      3. elegir la que tenga menos ingredientes por comprar" in texto
+    assert "    busca: pollo, vino · excluye: — · dieta: — · porciones: 4 · receta: —" in texto
+    assert "se puede responder" not in texto
+
+
 def test_resumen_avisa_si_el_plan_no_salio(tmp_path):
     texto = ver_traza.resumen(_traza_recetas(tmp_path, plan_ok=False))
     assert "[1] plan: NO SALIÓ (el plan no es JSON válido) · sigue sin plan" in texto
