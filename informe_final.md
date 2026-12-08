@@ -1,8 +1,12 @@
 # Rescatá la heladera: informe final
 
-> **Borrador escrito por el asistente de código** a partir de las tablas del notebook 05
-> (`resultados/analisis/`), las trazas y `decision_log.md`. Cada número sale de esos archivos. El grupo lo
-> revisa, lo corrige y es responsable de cada afirmación; esta nota se borra en la versión que se entrega.
+**Trabajo Práctico Final · Inteligencia Artificial y Sistemas Multiagente**
+Universidad Torcuato Di Tella
+Benjamín Ledesma · Candelaria Luna · Agustín Méndez · Lucia Pizi
+Fecha de entrega: 15 de diciembre de 2026
+
+> La versión que se entrega es el PDF que sale de [`informe_latex/main.tex`](informe_latex/main.tex). Este
+> archivo tiene el mismo texto; los gráficos del apéndice E están solo en el PDF.
 
 ## 1. Problema y brecha
 
@@ -11,17 +15,24 @@ dado de personas y a veces tiene una dieta (vegetariana, sin lactosa…). Quiere
 puede hacer, qué le falta comprar y en qué cantidad**. Un buscador de recetas no cruza el inventario con las
 cantidades escaladas, y un modelo de 8B a libro cerrado inventa recetas y cantidades.
 
-Los datos son *RecetasDeLaAbuela* (SomosNLP, OpenRAIL, commit fijado): 3.184 recetas de recetasgratis.net
-con **una sola unidad por ingrediente**, que normalizamos con cada decisión registrada en
-`datos/normalizacion/`. La heladera es fija y es estado de la sesión: 10 ingredientes, con el pollo (2 días)
-y el tomate (3 días) como prioritarios.
+Los datos provienen de *RecetasDeLaAbuela*: 3.184 recetas de recetasgratis.net con **una sola unidad por
+ingrediente**, que normalizamos para facilitar las comparaciones. La heladera es fija y es estado de la
+sesión: 10 ingredientes, con algunos de ellos siendo prioritarios y con vencimiento en los próximos días.
+
+Limpiar el corpus fue uno de los desafíos más largos del trabajo. De las 18.187 recetas del sitio, 12.473
+traían comensales, duración y al menos tres ingredientes, y solo 5.197 tenían todos sus ingredientes
+reconocidos por nuestro léxico. Las cantidades venían en unidades mezcladas («1 lata», «un trozo», «una
+pizca», «200 g»), y para cruzarlas con la heladera había que llevar cada ingrediente a una sola unidad.
+Armamos una tabla de 126 equivalencias (por ejemplo, una lata de leche evaporada son 410 ml) y con ella
+corregimos al menos una cantidad en 2.426 recetas. Descartamos 1.971 que tenían alguna línea imposible de
+convertir (sin cantidad, «una pizca», «un puñado») y 14 con cantidades absurdas. Quedaron 3.184.
 
 **Las líneas de base y qué no resuelven** (21 tareas congeladas, media de 3 semillas):
 
-- **Libro cerrado** (el modelo sin herramientas, con la heladera en el prompt): **5,0 de 21**. Acierta casi
+- **Libro cerrado** (el modelo sin herramientas, con la heladera en el prompt): **5 de 21**. Acierta casi
   solo las imposibles: se niega, pero no puede citar una receta del corpus.
 - **Camino fijo** (una llamada que traduce la pregunta a campos y un pipeline sin loop: buscar → `es_apta`
-  sobre las candidatas → `faltantes` o `detalle_receta` → plantilla): **15,0 de 21**, con 20 veces menos
+  sobre las candidatas → `faltantes` o `detalle_receta` → plantilla): **15 de 21**, con 20 veces menos
   tokens que el agente. Resuelve 12 de las 13 tareas que entran en su esquema y **0 de las 5 que no**: las
   que obligan a comparar candidatas («la que deja menos por comprar», «cuántas alcanzan»).
 
@@ -32,46 +43,80 @@ datos no alcanzan.
 
 La que declaramos antes de medir (propuesta §9):
 
-> Con la verificación en código antes de `terminar`, el agente baja las respuestas inventadas y los filtros
-> salteados frente al agente sin verificación, sin perder aciertos en las respondibles. Con la planificación,
-> sube el acierto en las 5 tareas fuera del esquema. Cada diferencia cuenta solo si supera el rango de las
-> 3 semillas.
+> *Con la verificación en código antes de `terminar`, el agente baja las respuestas inventadas y los
+> filtros salteados frente al agente sin verificación, sin perder aciertos en las respondibles. Con la
+> planificación, sube el acierto en las 5 tareas fuera del esquema. Cada diferencia cuenta solo si supera
+> el rango de las 3 semillas.*
 
 **Lo que sostienen los datos:** la primera mitad, sí: la verificación baja las respuestas inventadas de
 **8 a 0** sobre 9 imposibles (p = 0,008), sin perder aciertos en las respondibles (13,7 contra 13,3, dentro
 del ruido). La segunda mitad queda **refutada** por nuestro propio criterio: en las 5 tareas fuera del
 esquema el plan pasa de 2,7 a 3,7 por semilla, una diferencia igual al rango de las semillas y no mayor
-(p = 0,375). El plan sí mejora al agente en total, pero por otro lado (§5).
+(p = 0,375). El plan sí mejora al agente en total, pero por otro lado ([sección 5](#5-resultados)).
 
 ## 3. Diseño
 
+El agente es un loop propio (`harness/bucle.py`), uno solo para los dos dominios: el Mundial y las recetas
+cambian solo las herramientas y el prompt de sistema (`harness/dominios.py`). En cada paso, el modelo lee la
+conversación entera y pide una herramienta; el loop la valida, la ejecuta y agrega el resultado a la
+conversación, hasta que el modelo llama a `terminar`. La figura 1 muestra ese ciclo; debajo explicamos cada
+parte.
+
 ```mermaid
 flowchart LR
-    P[pregunta] --> D[detector<br/>dieta y porciones<br/>reglas en código]
-    P --> PL[plan<br/>1 llamada con esquema JSON]
-    PL --> L
-    subgraph L[loop: harness/bucle.py]
-        M[qwen3:8b<br/>num_ctx 8192] -->|tool_calls| V{validar contra<br/>la ficha JSON}
+    P[pregunta]
+    S[system prompt<br/>herramientas e inventario]
+    PL[plan<br/>JSON c/ esquema]:::opcional
+    subgraph L["loop: harness/bucle.py · frenos: 16 pasos, 80.000 tokens o 240 s → termina sin respuesta"]
+        C[(conversación<br/>mensajes)] --> M[qwen3:8b<br/>num_ctx 8192]
+        M --> Q{¿pidió una<br/>herramienta?}
+        Q -->|no| R[buscar llamadas<br/>escritas como texto]
+        R -->|encuentra y rescata| V
+        R -->|no encuentra y envía recordatorio| C
+        Q -->|sí| V[validar los argumentos<br/>y llamadas idénticas]
         V -->|ok| H[herramienta]
-        V -->|error explicado| M
-        H -->|resultado recortado<br/>a 4.000 caracteres| M
+        H -->|resultado| C
+        V -->|error explicado / llamada repetida| C
+        V -->|terminar| VE[verificación en código]:::opcional
+        VE -->|rechazo: qué falta, 1 vez| C
     end
-    M -->|terminar| VE{verificación<br/>en código}
-    D --> VE
-    VE -->|rechazo, 1 vez| M
-    VE -->|pasa| F[respuesta o null]
-    L -.->|cada evento| T[(traza JSONL)]
+    P --> C
+    S --> C
+    PL --> C
+    VE -->|pasa| F[fin<br/>respuesta o null]
+    classDef opcional fill:#fde3d6,stroke:#f47230,stroke-dasharray:5 5;
 ```
 
-**El loop** es uno solo para los dos dominios: el Mundial y las recetas cambian solo las herramientas y el
-prompt (`harness/dominios.py`). Lo que no sale del enunciado, cada cosa con su motivo en el registro de
-decisiones: los errores vuelven al modelo con la corrección explicada («"a" tiene que ser integer, y llegó
-str»); los argumentos se validan contra la ficha antes de ejecutar; un `ContextOverflow` no se reintenta;
-una llamada idéntica a una anterior no se vuelve a ejecutar; y una llamada a `terminar` escrita como texto
-se rescata si hay una sola y es reconocible (el arreglo del Bloque 1). Frenos: 16 pasos, 80.000 tokens y
-240 s por tarea en recetas.
+*Figura 1. Un paso del agente. Todo vuelve a la conversación, que el modelo lee entera en cada paso. En
+naranja punteado, las dos decisiones que medimos: se encienden por configuración y no están en el agente
+base.*
 
-**Las herramientas** (`herramientas/recetas.py`), cada una hace una sola cosa:
+### 3.1 Cómo funciona el loop
+
+**Entrada y contexto.** El prompt de sistema trae las reglas del dominio y la heladera: los 10 ingredientes
+con su cantidad y sus días hasta vencer, ordenados por vencimiento. Las fichas JSON de las herramientas van
+en cada llamada. En cada paso el modelo relee la conversación completa, sin resumen ni memoria aparte, así
+que el contexto se cuida: `num_ctx` fijo en 8192 (Ollama usa 4096 por defecto) y cada resultado de
+herramienta recortado a 4.000 caracteres, con un aviso de que pida algo más específico.
+
+**Llamadas.** Si el modelo escribe la llamada como texto en vez de mandarla en `tool_calls` (la falla que
+encontramos en el Bloque 1), el loop la **rescata** cuando hay exactamente una reconocible; si no, le manda
+un **recordatorio**: el texto suelto nunca cuenta como respuesta. Antes de ejecutar, cada llamada se valida
+contra su ficha. Un error de validación, una excepción o un tiempo vencido no cortan el loop: vuelven al
+modelo como texto, con qué corregir. Una llamada idéntica a una anterior no se repite, porque las
+herramientas son deterministas y solo llenaría el contexto.
+
+**Fin.** La única forma de terminar es `terminar(respuesta, motivo)`; con `null` el agente se niega. Con
+verificación, un rechazo le devuelve al modelo lo que falta y le da otro paso, una sola vez. La tarea
+termina sin respuesta al llegar a 16 pasos, 80.000 tokens o 240 s, y un `ContextOverflow` la termina en
+error. Cada evento queda en una traza JSONL, de la que salen todos los resultados.
+
+### 3.2 Herramientas y decisiones
+
+**Las herramientas** (`herramientas/recetas.py`), cada una hace una sola cosa (tabla 1). Las comprobamos
+contra el generador de respuestas en **todo el corpus**, no solo en las tareas.
+
+*Tabla 1. Las cuatro herramientas del dominio de recetas.*
 
 | Herramienta | Qué hace |
 |---|---|
@@ -80,16 +125,14 @@ se rescata si hay una sola y es reconocible (el arreglo del Bloque 1). Frenos: 1
 | `es_apta(receta_id, dieta)` | Si cumple la dieta y qué ingredientes lo impiden |
 | `faltantes(receta_id, porciones)` | Por ingrediente: cuánto hace falta, cuánto hay, cuánto falta comprar y cuándo vence |
 
-Las comprobamos contra el generador de respuestas en **todo el corpus**, no solo en las tareas.
-
-**Las dos decisiones.** *Planificación:* antes del loop, una llamada escribe qué candidatas recorrer, con qué
-criterio compararlas y cuándo parar; apunta a quedarse con la primera candidata cuando hay que comparar.
-*Verificación:* antes de dejar terminar, un chequeo en código (no del modelo) revisa que la respuesta salga
-de algún resultado, que se haya usado `es_apta` si la pregunta pide dieta y las porciones de la pregunta, y
-que no haya números grandes inventados. Si falla, le devuelve al modelo qué falta, una sola vez; negarse
-siempre está permitido. Para saber qué pide la pregunta usa un **detector de reglas** ajustado solo con las
-tareas de desarrollo, que acertó la dieta, las porciones y el dato que no hay en las **21 preguntas
-congeladas**, que nunca vio.
+**Las dos decisiones.** *Planificación:* antes del loop, una llamada escribe qué candidatas recorrer, con
+qué criterio compararlas y cuándo parar; apunta a la falla de quedarse con la primera candidata cuando hay
+que comparar. *Verificación:* antes de dejar terminar, un chequeo en código (no del modelo) revisa que la
+respuesta salga de algún resultado, que se haya usado `es_apta` si la pregunta pide dieta y las porciones de
+la pregunta, y que no haya números grandes inventados. Si falla, le devuelve al modelo qué falta, una sola
+vez; negarse siempre está permitido. Para saber qué pide la pregunta usa un **detector de reglas** ajustado
+solo con las tareas de desarrollo, que acertó la dieta, las porciones y el dato que no hay en las **21
+preguntas congeladas**, que nunca vio.
 
 ## 4. Evaluación
 
@@ -110,16 +153,25 @@ congeladas**, que nunca vio.
 
 ## 5. Resultados
 
-| Variante | Por semilla | Media | IC 95% | Inventadas (de 9) | Tokens por tarea | Seg. por tarea |
+La tabla 2 resume las seis variantes sobre las 21 tareas congeladas: los aciertos de cada semilla, el
+intervalo del 95%, cuántas imposibles respondió con un dato inventado y lo que cuesta cada tarea. Los mismos
+aciertos, con la dispersión entre semillas, están graficados en la figura 3 del apéndice E.
+
+*Tabla 2. Tabla principal: 21 tareas congeladas, temperatura 0,7, 3 semillas.*
+
+| Variante | Por semilla | Media | IC 95% | Inventadas (de 9) | Tokens/tarea | Seg./tarea |
 |---|---|---|---|---|---|---|
 | libro cerrado | 5 / 5 / 5 | 5,0 | 15–36% | 0 | 351 | 0,3 |
 | camino fijo | 15 / 15 / 15 | 15,0 | 59–81% | 0 | 958 | 2,5 |
 | base | 13 / 15 / 14 | 14,0 | 54–77% | 8 | 18.947 | 12,0 |
 | + plan | 16 / 18 / 18 | 17,3 | 71–90% | 4 | 18.709 | 22,6 |
 | + verificación | 16 / 16 / 17 | 16,3 | 66–86% | 0 | 20.708 | 12,2 |
-| + las dos | 18 / 17 / 19 | 18,0 | 75–92% | 1 | 18.775 | 23,8 |
+| + las dos | 18 / 17 / 19 | **18,0** | 75–92% | 1 | 18.775 | 23,8 |
 
-**Las comparaciones declaradas** (gana: la segunda acierta y la primera no; pares tarea-semilla):
+**Las comparaciones declaradas** (tabla 3; gana: la segunda acierta y la primera no, sobre los 63 pares
+tarea-semilla). La figura 5 del apéndice E las muestra par por par.
+
+*Tabla 3. Las siete comparaciones declaradas antes de medir: test de signo sobre 63 pares.*
 
 | Comparación | Gana | Pierde | p | Medias | ¿Supera la cota? |
 |---|---|---|---|---|---|
@@ -131,59 +183,68 @@ congeladas**, que nunca vio.
 | camino fijo → base | 9 | 12 | 0,664 | −1,0 | no |
 | libro cerrado → base | 38 | 11 | **< 0,001** | +9,0 | sí |
 
-**Lo que funcionó:**
+**Lo que funcionó.**
 
 - **La verificación hace lo que prometía.** En las imposibles acierta 9 de 9 contra 1 de 9 de base
   (p = 0,008): base inventa calorías y precios, y la verificación los rechaza porque no salen de ningún
-  resultado. En las trazas, la verificación rechazó 18 veces en las tres semillas y en 16 el segundo
-  intento acertó. Es la variante más estable: pass^3 de 76% (resuelve en las tres semillas 16 de 21).
-- **Plan y las dos juntas le ganan al agente base**, por encima de la cota y del test de signo, y también
-  al control «mismo gasto»: el voto de mayoría de 3 corridas de base acierta 14 de 21 gastando 56.841 tokens
+  resultado. En las trazas, la verificación rechazó 18 veces en las tres semillas y en 16 el segundo intento
+  acertó. Es la variante más estable: pass^3 de 76% (resuelve en las tres semillas 16 de 21; figura 6 del
+  apéndice E).
+- **Plan y las dos juntas le ganan al agente base**, por encima de la cota y del test de signo, y también al
+  control «mismo gasto»: el voto de mayoría de 3 corridas de base acierta 14 de 21 gastando 56.841 tokens
   por tarea; plan y las dos aciertan más con unos 18.700, un tercio. **El plan no gasta más tokens que base:
-  lo que cuesta es el doble de tiempo.**
+  lo que cuesta es el doble de tiempo** (tabla 2; figura 4 del apéndice E).
 - **El agente supera a la memoria por mucho** (+9,0, p < 0,001): las herramientas son lo que hace posible
   citar una receta del corpus.
 
-**Lo que no funcionó, o no como esperábamos:**
+**Lo que no funcionó, o no como esperábamos.**
 
-- **El plan no mejora donde lo apuntamos.** Por grupo, sobre las 3 semillas:
+- **El plan no mejora donde lo apuntamos.** Por grupo, sobre las 3 semillas (tabla 4; en gráfico, figura 7
+  del apéndice E). La mejora del plan (+10 aciertos sobre 63) se reparte: +3 dentro del esquema, +3 fuera y
+  +4 en las imposibles (con un plan, el modelo inventa menos). Fuera del esquema no se distingue del azar.
 
-  | Grupo | camino fijo | base | + plan | + verificación | + las dos |
-  |---|---|---|---|---|---|
-  | dentro del esquema (13 × 3) | 36 | 33 | 36 | 31 | 36 |
-  | fuera del esquema (5 × 3) | 0 | 8 | 11 | 9 | 10 |
-  | imposibles (3 × 3) | 9 | 1 | 5 | 9 | 8 |
+*Tabla 4. Aciertos por grupo de tareas, sumando las 3 semillas.*
 
-  La mejora del plan (+10 aciertos sobre 63) se reparte: +3 dentro del esquema, +3 fuera y +4 en las
-  imposibles (con un plan, el modelo inventa menos). Fuera del esquema no se distingue del azar.
+| Grupo | camino fijo | base | + plan | + verificación | + las dos |
+|---|---|---|---|---|---|
+| dentro del esquema (13 × 3) | 36 | 33 | 36 | 31 | 36 |
+| fuera del esquema (5 × 3) | 0 | 8 | 11 | 9 | 10 |
+| imposibles (3 × 3) | 9 | 1 | 5 | 9 | 8 |
+
 - **El agente base no le gana al camino fijo** (14,0 contra 15,0): el pipeline fijo gana dentro de su
-  esquema (36 contra 33 de 39) con 20 veces menos tokens, y el agente base recupera solo 8 de 15 afuera.
-  En la frontera acierto/costo quedan libro cerrado, camino fijo, plan y las dos; base y verificación
-  quedan adentro.
+  esquema (36 contra 33 de 39) con 20 veces menos tokens, y el agente base recupera solo 8 de 15 afuera. En
+  la frontera acierto/costo (figura 2) quedan libro cerrado, camino fijo, plan y las dos; base y
+  verificación quedan adentro.
 - **Juntar las dos decisiones no suma de forma distinguible:** las dos juntas no se separan del plan solo
   (p = 0,754) ni de la verificación sola (p = 0,227), como anticipamos en la propuesta.
 - **La verificación pierde un poco dentro del esquema** (31 contra 33 de 39): un rechazo que manda al modelo
   a reconsultar a veces termina en otra receta. No se distingue del ruido, pero va en la dirección contraria
   a «sin perder aciertos».
 - **Fallas que no arreglamos:** la tarea de desarrollo «qué ingrediente vence primero» (`dev-020`) falló en
-  las seis variantes en todas las vueltas, y 4 tareas congeladas terminaron en `error` (una por variante
-  del agente).
+  las seis variantes en todas las vueltas, y 4 tareas congeladas terminaron en `error` (una por variante del
+  agente).
+
+![Acierto contra tokens por tarea](resultados/analisis/acierto_y_costo.png)
+
+*Figura 2. Acierto contra tokens por tarea (escala logarítmica), con el intervalo del 95%. En azul, la
+frontera acierto/costo: libro cerrado, camino fijo, plan y las dos. Base y verificación quedan adentro; el
+voto de 3 corridas de base gasta el triple para el mismo acierto. Gráfico del notebook 05.*
 
 **Bloque 1 (Mundial, 30 tareas públicas, temperatura 0).** Libro cerrado 5/30. Agente antes del arreglo
-16/30; después **21/30**, con un tercio menos de llamadas (169 → 112) y la mitad de tokens. El arreglo salió
-de leer el primer paso donde se torcía cada traza: el modelo escribía la llamada a `terminar` como texto y
-el loop no la reconocía (`mun-007`, que repetía lo mismo 12 veces hasta el tope de pasos), y pedía la misma
-llamada una y otra vez sobre un resultado recortado hasta desbordar `num_ctx` (`mun-018`). Detalle en el
-registro de decisiones y en el notebook 01.
+16/30; después **21/30**, con un tercio menos de llamadas (169 → 112) y la mitad de tokens (figura 8 del
+apéndice E). El arreglo salió de leer el primer paso donde se torcía cada traza: el modelo escribía la
+llamada a `terminar` como texto y el loop no la reconocía (`mun-007`, que repetía lo mismo 12 veces hasta
+el tope de pasos), y pedía la misma llamada una y otra vez sobre un resultado recortado hasta desbordar
+`num_ctx` (`mun-018`). Detalle en el registro de decisiones y en el notebook 01.
 
 ## 6. Limitaciones
 
 - **Potencia baja.** Con 21 tareas, una tarea son unos 5 puntos y los intervalos de las variantes del agente
   se superponen. Los 63 pares no son independientes: las semillas de una misma tarea aciertan o fallan
   juntas.
-- **Siete comparaciones al 0,05, sin corregir.** Con Bonferroni (0,007) solo sobrevive libro cerrado → base.
-  No cambiamos el criterio después de medir, pero las mejoras de plan y de las dos juntas hay que leerlas con
-  eso en mente.
+- **Siete comparaciones al 0,05, sin corregir.** Con Bonferroni (0,007) solo sobrevive libro cerrado →
+  base. No cambiamos el criterio después de medir, pero las mejoras de plan y de las dos juntas hay que
+  leerlas con eso en mente.
 - **Temperatura 0 no es determinista:** base corrida dos veces igual cambió 5 de 21 respuestas (15 y 13
   aciertos). Las referencias a temperatura 0 son una corrida más, no un valor fijo.
 - **El desarrollo quedó sobreajustado:** 5 vueltas sobre las mismas 21 tareas `dev-*` llevaron las dos
@@ -211,21 +272,31 @@ prometía:
 
 ## 8. Uso de IA
 
-Usamos Claude Code como asistente de código. Escribió la mayor parte del código, los tests, los notebooks
-y los textos del registro de decisiones, a partir de lo que le pedimos y de las trazas que corrimos.
-También escribió el generador de las tareas y sus respuestas, así que las tareas congeladas no le eran
-ajenas; lo que las separa del ajuste es que ninguna se corrió con el modelo antes del tag. El grupo eligió
-el dominio y las decisiones, corrió todas las mediciones en Colab y leyó las trazas para decidir cada
-ajuste. El asistente nunca corrió el modelo del agente. Este informe empezó como un borrador suyo, escrito desde las tablas
-del notebook 05. Los pedidos principales, y qué aceptamos y descartamos de cada uno, están en
-`registros_desarrollo/`.
+Usamos Claude Code como asistente de código. Escribió la mayor parte del código, los tests, los notebooks y
+los textos del registro de decisiones, a partir de lo que le pedimos y de las trazas que corrimos. También
+escribió el generador de las tareas y sus respuestas, que revisamos y corregimos donde hacía falta. Ninguna
+se corrió con el modelo antes del tag. El grupo eligió el dominio y las decisiones, corrió todas las
+mediciones en Colab y leyó las trazas para decidir cada ajuste. El asistente nunca corrió el modelo del
+agente. En la limpieza del corpus ayudó a analizar y depurar los datos, pero el grupo dedicó mucho trabajo a
+analizarlos y a detectar cómo resolver cada problema. Este informe empezó como un borrador suyo y la
+terminación fue producción propia. Los pedidos principales, y qué aceptamos y descartamos de cada uno, están
+en `registros_desarrollo/`.
 
 ## Apéndices
 
 - **A. Reproducibilidad.** Código medido: tag `medicion-v1`. Trazas de las 58 corridas reportadas en
   `trazas/`, con su manifiesto (commit, config, versión de Ollama, digest del modelo y la GPU de cada
   sesión). `evaluar.py` las vuelve a puntuar sin el modelo (ver el README).
-- **B. Tablas completas:** `resultados/analisis/` (tabla principal, pass@k, comparaciones, grupos y el
+- **B. Tablas completas.** `resultados/analisis/` (tabla principal, pass@k, comparaciones, grupos y el
   gráfico de la frontera `acierto_y_costo.png`).
-- **C. pass@3 y pass^3:** base 76% / 57%; plan 95% / 62%; verificación 81% / 76%; las dos 95% / 67%.
-- **D. Tareas, desarrollo y corpus:** `propuesta.md` (Anexos A a D) y `datos/normalizacion/RESUMEN.md`.
+- **C. pass@3 y pass^3.** Base 76% / 57%; plan 95% / 62%; verificación 81% / 76%; las dos 95% / 67%.
+- **D. Tareas, desarrollo y corpus.** `propuesta.md` (Anexos A a D) y `datos/normalizacion/RESUMEN.md`.
+- **E. Figuras complementarias.** Los resultados de la [sección 5](#5-resultados) en gráfico. Repiten
+  números que ya están en las tablas o en el texto; ayudan a ver la forma. Se dibujan con pgfplots en
+  [`informe_latex/main.tex`](informe_latex/main.tex) y están en el PDF:
+  - Figura 3. Aciertos por variante: la media de las 3 semillas, con la peor y la mejor semilla.
+  - Figura 4. Costo por tarea, en tokens y en segundos.
+  - Figura 5. Las comparaciones declaradas, par por par (gana y pierde la segunda variante).
+  - Figura 6. Acierto por intento, pass@3 y pass^3 de las variantes del agente.
+  - Figura 7. Aciertos por grupo: dentro del esquema, fuera del esquema e imposibles.
+  - Figura 8. Bloque 1: libro cerrado y el agente antes y después del arreglo.

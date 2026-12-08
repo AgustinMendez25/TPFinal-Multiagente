@@ -1,0 +1,679 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla,es-nodecimaldot]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,shapes.geometric,babel}
+\usepackage{pgfplots}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.18}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{4pt}
+
+% --- Colores (paleta categórica validada; gris para las líneas de base) ---
+\definecolor{serieA}{HTML}{257DE0}   % azul: variantes del agente
+\definecolor{serieB}{HTML}{F47230}   % naranja
+\definecolor{serieC}{HTML}{00B894}   % aqua
+\definecolor{lineabase}{HTML}{9A9A9A}
+\definecolor{tinta}{HTML}{191919}
+\definecolor{tinta2}{HTML}{666666}
+\definecolor{grilla}{HTML}{E6E6E6}
+
+\newcommand{\cod}[1]{\texttt{#1}}
+
+\pgfkeys{/pgf/number format/.cd,use comma,1000 sep={.}}
+\pgfplotsset{
+  estilo/.style={
+    axis lines*=left,
+    axis line style={tinta2},
+    tick style={tinta2},
+    tick label style={font=\footnotesize,text=tinta},
+    label style={font=\footnotesize,text=tinta},
+    title style={font=\small,text=tinta},
+    ymajorgrids, grid style={grilla},
+    legend style={draw=none,font=\footnotesize,fill=none},
+    legend cell align=left,
+  },
+}
+
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    
+    \vspace*{1cm}
+    
+    {\huge \textbf{Trabajo Práctico Final \\ Inteligencia Artificial y Sistemas Multiagente} \par}
+
+    \vspace{2cm}
+
+    {\Large Universidad Torcuato Di Tella\par}
+    
+    \vspace{2cm}
+    {\Large Benjamín Ledesma \\ Candelaria Luna \\ Agustín Méndez \\ Lucia Pizi \par}
+    
+    \vfill
+    
+    {\large \textbf{Fecha de entrega:} 15 de Diciembre, 2026 \par}
+\end{titlepage}
+
+% =====================================================================
+\section{Problema y brecha}
+
+Una persona tiene en la heladera ingredientes con cantidades y fechas de vencimiento, cocina para un
+número dado de personas y a veces tiene una dieta (vegetariana, sin lactosa\ldots). Quiere saber
+\textbf{qué receta concreta puede hacer, qué le falta comprar y en qué cantidad}. Un buscador de recetas
+no cruza el inventario con las cantidades escaladas, y un modelo de 8B a libro cerrado inventa recetas y
+cantidades.
+
+Los datos provienen de  \emph{RecetasDeLaAbuela}: 3.184 recetas de
+recetasgratis.net con \textbf{una sola unidad por ingrediente}, que normalizamos para facilitar las comparaciones. La heladera es fija y es estado de la sesión: 10 ingredientes,
+con algunos de ellos siendo prioritarios y con vencimiento en los próximos días.
+
+Limpiar el corpus fue uno de los desafíos más largos del trabajo. De las 18.187 recetas del sitio, 12.473
+traían comensales, duración y al menos tres ingredientes, y solo 5.197 tenían todos sus ingredientes
+reconocidos por nuestro léxico. Las cantidades venían en unidades mezcladas («1 lata», «un trozo», «una
+pizca», «200 g»), y para cruzarlas con la heladera había que llevar cada ingrediente a una sola unidad.
+Armamos una tabla de 126 equivalencias (por ejemplo, una lata de leche evaporada son 410 ml) y con ella
+corregimos al menos una cantidad en 2.426 recetas. Descartamos 1.971 que tenían alguna línea imposible de
+convertir (sin cantidad, «una pizca», «un puñado») y 14 con cantidades absurdas. Quedaron 3.184.
+
+\paragraph{Las líneas de base y qué no resuelven} (21 tareas congeladas, media de 3 semillas):
+
+\begin{itemize}
+  \item \textbf{Libro cerrado} (el modelo sin herramientas, con la heladera en el prompt):
+    \textbf{5 de 21}. Acierta casi solo las imposibles: se niega, pero no puede citar una receta del
+    corpus.
+  \item \textbf{Camino fijo} (una llamada que traduce la pregunta a campos y un pipeline sin loop:
+    buscar $\rightarrow$ \cod{es\_apta} sobre las candidatas $\rightarrow$ \cod{faltantes} o
+    \cod{detalle\_receta} $\rightarrow$ plantilla): \textbf{15 de 21}, con 20 veces menos tokens que
+    el agente. Resuelve 12 de las 13 tareas que entran en su esquema y \textbf{0 de las 5 que no}: las
+    que obligan a comparar candidatas («la que deja menos por comprar», «cuántas alcanzan»).
+\end{itemize}
+
+La brecha que puede cerrar un agente está en esas 5 tareas fuera del esquema y en negarse bien cuando los
+datos no alcanzan.
+
+% =====================================================================
+\section{Afirmación}
+
+La que declaramos antes de medir (propuesta \S9):
+
+\begin{quote}
+\itshape Con la verificación en código antes de \cod{terminar}, el agente baja las respuestas inventadas
+y los filtros salteados frente al agente sin verificación, sin perder aciertos en las respondibles. Con
+la planificación, sube el acierto en las 5 tareas fuera del esquema. Cada diferencia cuenta solo si
+supera el rango de las 3 semillas.
+\end{quote}
+
+\textbf{Lo que sostienen los datos:} la primera mitad, sí: la verificación baja las respuestas inventadas
+de \textbf{8 a 0} sobre 9 imposibles ($p = 0{,}008$), sin perder aciertos en las respondibles (13,7
+contra 13,3, dentro del ruido). La segunda mitad queda \textbf{refutada} por nuestro propio criterio: en
+las 5 tareas fuera del esquema el plan pasa de 2,7 a 3,7 por semilla, una diferencia igual al rango de las
+semillas y no mayor ($p = 0{,}375$). El plan sí mejora al agente en total, pero por otro lado
+(sección~\ref{sec:resultados}).
+
+% =====================================================================
+\section{Diseño}
+
+El agente es un loop propio (\cod{harness/bucle.py}), uno solo para los dos dominios: el Mundial y las
+recetas cambian solo las herramientas y el prompt de sistema (\cod{harness/dominios.py}). En cada paso, el
+modelo lee la conversación entera y pide una herramienta; el loop la valida, la ejecuta y agrega el
+resultado a la conversación, hasta que el modelo llama a \cod{terminar}. La figura~\ref{fig:diseno}
+muestra ese ciclo; debajo explicamos cada parte.
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\small,
+  caja/.style={draw=tinta2,rounded corners=3pt,fill=white,align=center,inner sep=4pt,
+    minimum height=0.9cm,text width=#1},
+  caja/.default=2.6cm,
+  opcional/.style={draw=serieB,dashed,fill=serieB!10},
+  decision/.style={draw=tinta2,diamond,aspect=2,fill=white,align=center,inner sep=0pt,font=\footnotesize},
+  flecha/.style={-{Stealth[length=2.2mm]},tinta2,thick},
+  etq/.style={font=\scriptsize,text=tinta2,align=center,fill=white,inner sep=1pt},
+  sub/.style={font=\scriptsize,text=tinta2},
+]
+  % --- entrada ---
+  \node[caja] (P) at (0,1.4) {pregunta};
+  \node[caja] (S) at (0,0) {system prompt \\[-1pt]\scriptsize herramientas e inventario};
+  \node[caja,opcional] (PL) at (0,-1.8) {plan\\[-2pt]\scriptsize JSON c/ esquema};
+
+  % --- loop ---
+  \node[caja=1.9cm,minimum height=7cm] (C) at (3.6,-1.5) {conversación\\[-1pt]\scriptsize (mensajes)};
+  \node[caja=2.2cm,fill=serieA!10] (M) at (7.6,0) {\cod{qwen3:8b}\\[-1pt]\scriptsize \cod{num\_ctx} 8192};
+  \node[decision] (Q) at (11.2,0) {¿pidió una\\herramienta?};
+  \node[caja=2.9cm] (R) at (11.2,2.3) {buscar llamadas escritas como texto\\[-1pt]};
+  \node[caja=2.9cm] (V) at (11.2,-2.2) {validar los argumentos y llamadas idénticas};
+  \node[caja=2.2cm] (H) at (7.6,-2.2) {herramienta\\[-1pt]};
+  \node[caja=2.9cm,opcional] (VE) at (11.2,-4.6) {verificación en código\\[-1pt]};
+  \coordinate (esquina) at (13.5,3.8);
+  \coordinate (nivelerror) at (0,-3.4);
+
+  \begin{scope}[on background layer]
+    \node[draw=tinta2,dashed,rounded corners=6pt,fill=grilla!40,inner sep=8pt,
+      fit=(C)(M)(R)(V)(H)(VE)(esquina)] (L) {};
+  \end{scope}
+  \node[anchor=north west,sub] at ([yshift=-2pt]L.south west)
+    {loop: \cod{harness/bucle.py} \quad frenos: 16 pasos, 80.000 tokens o 240 s $\rightarrow$ termina sin respuesta};
+
+  \node[caja=2.2cm] (F) at (15.6,-4.6) {fin\\[-1pt]\scriptsize respuesta o \cod{null}};
+
+  % --- entrada a la conversación ---
+  \draw[flecha] (P.east) -- (P.east -| C.west);
+  \draw[flecha] (S.east) -- (S.east -| C.west);
+  \draw[flecha,serieB] (PL.east) -- node[etq,above] {} (PL.east -| C.west);
+
+  % --- el ciclo ---
+  \draw[flecha] (C.east |- M) -- (M);
+  \draw[flecha] (M) -- (Q);
+  \draw[flecha] (Q) -- node[etq,right] {no} (R);
+  \draw[flecha] (Q) -- node[etq,right] {sí} (V);
+  \draw[flecha] (R.east) -- ++(0.6,0) |- node[etq,pos=0.25,right] {encuentra y rescata} (V.east);
+  \draw[flecha] (R.north) -- ++(0,0.45) -| node[etq,pos=0.25,above] {no encuentra y envía recordatorio} (C.north);
+  \draw[flecha] (V) -- node[etq,above] {ok} (H);
+  \draw[flecha] (H.west) -- node[etq,above,align=center] {resultado} (H.west -| C.east);
+  \draw[flecha] ([xshift=-9mm]V.south) |- node[etq,pos=0.75,above] {error explicado / llamada repetida}
+    (C.east |- nivelerror);
+  \draw[flecha] (V) -- node[etq,right] {\cod{terminar}} (VE);
+  \draw[flecha,serieB] (VE.west) -- node[etq,above] {rechazo: qué falta (1 vez)} (VE.west -| C.east);
+  \draw[flecha] (VE) -- node[etq,above] {pasa} (F);
+\end{tikzpicture}}
+\caption{Un paso del agente. Todo vuelve a la conversación, que el modelo lee entera en cada paso. En
+naranja punteado, las dos decisiones que medimos: se encienden por configuración y no están en el agente
+base.}
+\label{fig:diseno}
+\end{figure}
+
+\subsection{Cómo funciona el loop}
+
+\paragraph{Entrada y contexto.} El prompt de sistema trae las reglas del dominio y la heladera: los 10
+ingredientes con su cantidad y sus días hasta vencer, ordenados por vencimiento. Las fichas JSON de las
+herramientas van en cada llamada. En cada paso el modelo relee la conversación completa, sin resumen ni
+memoria aparte, así que el contexto se cuida: \cod{num\_ctx} fijo en 8192 (Ollama usa 4096 por defecto) y
+cada resultado de herramienta recortado a 4.000 caracteres, con un aviso de que pida algo más específico.
+
+\paragraph{Llamadas.} Si el modelo escribe la llamada como texto en vez de mandarla en \cod{tool\_calls}
+(la falla que encontramos en el Bloque~1), el loop la \textbf{rescata} cuando hay exactamente una
+reconocible; si no, le manda un \textbf{recordatorio}: el texto suelto nunca cuenta como respuesta. Antes
+de ejecutar, cada llamada se valida contra su ficha. Un error de validación, una excepción o un tiempo
+vencido no cortan el loop: vuelven al modelo como texto, con qué corregir. Una llamada idéntica a una
+anterior no se repite, porque las herramientas son deterministas y solo llenaría el contexto.
+
+\paragraph{Fin.} La única forma de terminar es \cod{terminar(respuesta, motivo)}; con \cod{null} el
+agente se niega. Con verificación, un rechazo le devuelve al modelo lo que falta y le da otro paso, una sola
+vez. La tarea termina sin respuesta al llegar a 16 pasos, 80.000 tokens o 240~s, y un \cod{ContextOverflow}
+la termina en error. Cada evento queda en una traza JSONL, de la que salen todos los resultados.
+
+\subsection{Herramientas y decisiones}
+
+\textbf{Las herramientas} (\cod{herramientas/recetas.py}), cada una hace una sola cosa
+(tabla~\ref{tab:herramientas}). Las comprobamos contra el generador de respuestas en \textbf{todo el
+corpus}, no solo en las tareas.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Herramienta & Qué hace \\
+\midrule
+\cod{buscar\_recetas(contiene, excluye)} & El total y las 10 más rápidas que llevan esos ingredientes \\
+\cod{detalle\_receta(receta\_id, porciones)} & Los ingredientes, escalados a las porciones \\
+\cod{es\_apta(receta\_id, dieta)} & Si cumple la dieta y qué ingredientes lo impiden \\
+\cod{faltantes(receta\_id, porciones)} & Por ingrediente: cuánto hace falta, cuánto hay, cuánto falta comprar y cuándo vence \\
+\bottomrule
+\end{tabularx}
+\caption{Las cuatro herramientas del dominio de recetas.}
+\label{tab:herramientas}
+\end{table}
+
+\textbf{Las dos decisiones.} \emph{Planificación:} antes del loop, una llamada escribe qué candidatas
+recorrer, con qué criterio compararlas y cuándo parar; apunta a la falla de quedarse con la primera
+candidata cuando hay que comparar. \emph{Verificación:} antes de dejar terminar, un chequeo en código (no del modelo)
+revisa que la respuesta salga de algún resultado, que se haya usado \cod{es\_apta} si la pregunta pide
+dieta y las porciones de la pregunta, y que no haya números grandes inventados. Si falla, le devuelve al
+modelo qué falta, una sola vez; negarse siempre está permitido. Para saber qué pide la pregunta usa un
+\textbf{detector de reglas} ajustado solo con las tareas de desarrollo, que acertó la dieta, las
+porciones y el dato que no hay en las \textbf{21 preguntas congeladas}, que nunca vio.
+
+% =====================================================================
+\section{Evaluación}
+
+\begin{itemize}
+  \item \textbf{Conjunto congelado:} 21 tareas con respuesta cerrada, calculada sobre el corpus por un
+    script que no usa las herramientas ni el modelo (comparten solo la capa de datos). 7 fáciles, 8
+    medias y 6 difíciles (de 4 a 9 llamadas encadenadas); \textbf{3 imposibles} verosímiles (calorías,
+    una combinación sin recetas, precios); \textbf{5 fuera del esquema} del camino fijo, declaradas antes
+    de medir.
+  \item \textbf{Desarrollo separado:} 21 tareas \cod{dev-*} del mismo generador, con otras recetas y otras
+    redacciones. El harness se ajustó solo con ellas, en 5 vueltas. Ninguna tarea congelada se corrió
+    antes de congelar el código en el tag \cod{medicion-v1}.
+  \item \textbf{Comparaciones controladas:} 6 variantes (las 2 líneas de base, base, + plan,
+    + verificación, + las dos), con el mismo modelo, la misma heladera y el mismo código. Cada una a
+    \textbf{temperatura 0,7 con 3 semillas}, más una referencia a temperatura 0 y una repetición de base
+    a temperatura 0. 25 tandas, 2.343 llamadas al modelo, todas en una T4.
+  \item \textbf{Cota de ruido y pruebas:} el rango de las 3 semillas (criterio de la propuesta) y el
+    \textbf{test de signo} sobre los 63 pares tarea-semilla, con las 7 comparaciones declaradas antes de
+    medir. Además, el control «mismo gasto»: el voto de mayoría de las 3 corridas de base.
+\end{itemize}
+
+% =====================================================================
+\section{Resultados}
+\label{sec:resultados}
+
+La tabla~\ref{tab:principal} resume las seis variantes sobre las 21 tareas congeladas: los aciertos de cada
+semilla, el intervalo del 95\%, cuántas imposibles respondió con un dato inventado y lo que cuesta cada
+tarea. Los mismos aciertos, con la dispersión entre semillas, están graficados en la
+figura~\ref{fig:aciertos} del apéndice~E.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Variante & Por semilla & Media & IC 95\% & Inventadas (de 9) & Tokens/tarea & Seg./tarea \\
+\midrule
+libro cerrado   & 5 / 5 / 5    & 5,0  & 15--36\% & 0 & 351    & 0,3  \\
+camino fijo     & 15 / 15 / 15 & 15,0 & 59--81\% & 0 & 958    & 2,5  \\
+base            & 13 / 15 / 14 & 14,0 & 54--77\% & 8 & 18.947 & 12,0 \\
++ plan          & 16 / 18 / 18 & 17,3 & 71--90\% & 4 & 18.709 & 22,6 \\
++ verificación  & 16 / 16 / 17 & 16,3 & 66--86\% & 0 & 20.708 & 12,2 \\
++ las dos       & 18 / 17 / 19 & \textbf{18,0} & 75--92\% & 1 & 18.775 & 23,8 \\
+\bottomrule
+\end{tabular}
+\caption{Tabla principal: 21 tareas congeladas, temperatura 0,7, 3 semillas.}
+\label{tab:principal}
+\end{table}
+
+\paragraph{Las comparaciones declaradas} (tabla~\ref{tab:comparaciones}; gana: la segunda acierta y la
+primera no, sobre los 63 pares tarea-semilla). La figura~\ref{fig:comparaciones} del apéndice~E las muestra
+par por par.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Comparación & Gana & Pierde & $p$ & Medias & ¿Supera la cota? \\
+\midrule
+base $\rightarrow$ plan                  & 14 & 4  & \textbf{0,031}   & +3,3   & sí (cota 2) \\
+base $\rightarrow$ verificación          & 9  & 2  & 0,065            & +2,3   & sí (cota 2) \\
+base $\rightarrow$ las dos               & 16 & 4  & \textbf{0,012}   & +4,0   & sí (cota 2) \\
+plan $\rightarrow$ las dos               & 6  & 4  & 0,754            & +0,7   & no \\
+verificación $\rightarrow$ las dos       & 8  & 3  & 0,227            & +1,7   & no \\
+camino fijo $\rightarrow$ base           & 9  & 12 & 0,664            & $-$1,0 & no \\
+libro cerrado $\rightarrow$ base         & 38 & 11 & \textbf{$<$ 0,001} & +9,0 & sí \\
+\bottomrule
+\end{tabular}
+\caption{Las siete comparaciones declaradas antes de medir: test de signo sobre 63 pares.}
+\label{tab:comparaciones}
+\end{table}
+
+\paragraph{Lo que funcionó.}
+\begin{itemize}
+  \item \textbf{La verificación hace lo que prometía.} En las imposibles acierta 9 de 9 contra 1 de 9 de
+    base ($p = 0{,}008$): base inventa calorías y precios, y la verificación los rechaza porque no salen
+    de ningún resultado. En las trazas, la verificación rechazó 18 veces en las tres semillas y en 16 el
+    segundo intento acertó. Es la variante más estable: pass\textasciicircum3 de 76\% (resuelve en las
+    tres semillas 16 de 21; figura~\ref{fig:passk} del apéndice~E).
+  \item \textbf{Plan y las dos juntas le ganan al agente base}, por encima de la cota y del test de
+    signo, y también al control «mismo gasto»: el voto de mayoría de 3 corridas de base acierta 14 de 21
+    gastando 56.841 tokens por tarea; plan y las dos aciertan más con unos 18.700, un tercio.
+    \textbf{El plan no gasta más tokens que base: lo que cuesta es el doble de tiempo}
+    (tabla~\ref{tab:principal}; figura~\ref{fig:costo} del apéndice~E).
+  \item \textbf{El agente supera a la memoria por mucho} (+9,0, $p < 0{,}001$): las herramientas son lo
+    que hace posible citar una receta del corpus.
+\end{itemize}
+
+\paragraph{Lo que no funcionó, o no como esperábamos.}
+\begin{itemize}
+  \item \textbf{El plan no mejora donde lo apuntamos.} Por grupo, sobre las 3 semillas
+    (tabla~\ref{tab:grupos}; en gráfico, figura~\ref{fig:grupos} del apéndice~E). La mejora del plan (+10 aciertos sobre 63) se
+    reparte: +3 dentro del esquema, +3 fuera y +4 en las imposibles (con un plan, el modelo inventa
+    menos). Fuera del esquema no se distingue del azar.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Grupo & camino fijo & base & + plan & + verificación & + las dos \\
+\midrule
+dentro del esquema (13 $\times$ 3) & 36 & 33 & 36 & 31 & 36 \\
+fuera del esquema (5 $\times$ 3)   & 0  & 8  & 11 & 9  & 10 \\
+imposibles (3 $\times$ 3)          & 9  & 1  & 5  & 9  & 8 \\
+\bottomrule
+\end{tabular}
+\caption{Aciertos por grupo de tareas, sumando las 3 semillas.}
+\label{tab:grupos}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{El agente base no le gana al camino fijo} (14,0 contra 15,0): el pipeline fijo gana
+    dentro de su esquema (36 contra 33 de 39) con 20 veces menos tokens, y el agente base recupera solo 8
+    de 15 afuera. En la frontera acierto/costo (figura~\ref{fig:frontera}) quedan libro cerrado, camino
+    fijo, plan y las dos; base y verificación quedan adentro.
+  \item \textbf{Juntar las dos decisiones no suma de forma distinguible:} las dos juntas no se separan
+    del plan solo ($p = 0{,}754$) ni de la verificación sola ($p = 0{,}227$), como anticipamos en la
+    propuesta.
+  \item \textbf{La verificación pierde un poco dentro del esquema} (31 contra 33 de 39): un rechazo que
+    manda al modelo a reconsultar a veces termina en otra receta. No se distingue del ruido, pero va en la
+    dirección contraria a «sin perder aciertos».
+  \item \textbf{Fallas que no arreglamos:} la tarea de desarrollo «qué ingrediente vence primero»
+    (\cod{dev-020}) falló en las seis variantes en todas las vueltas, y 4 tareas congeladas terminaron en
+    \cod{error} (una por variante del agente).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.70\textwidth]{acierto_y_costo.png}
+\caption{Acierto contra tokens por tarea (escala logarítmica), con el intervalo del 95\%. En azul, la
+frontera acierto/costo: libro cerrado, camino fijo, plan y las dos. Base y verificación quedan adentro; el
+voto de 3 corridas de base gasta el triple para el mismo acierto. Gráfico del notebook 05.}
+\label{fig:frontera}
+\end{figure}
+
+\paragraph{Bloque 1 (Mundial, 30 tareas públicas, temperatura 0).} Libro cerrado 5/30. Agente antes del
+arreglo 16/30; después \textbf{21/30}, con un tercio menos de llamadas (169 $\rightarrow$ 112) y la mitad
+de tokens (figura~\ref{fig:bloque1} del apéndice~E). El arreglo salió de leer el primer paso donde se torcía cada traza:
+el modelo escribía la llamada a \cod{terminar} como texto y el loop no la reconocía (\cod{mun-007}, que
+repetía lo mismo 12 veces hasta el tope de pasos), y pedía la misma llamada una y otra vez sobre un
+resultado recortado hasta desbordar \cod{num\_ctx} (\cod{mun-018}). Detalle en el registro de decisiones
+y en el notebook 01.
+
+% =====================================================================
+\section{Limitaciones}
+
+\begin{itemize}
+  \item \textbf{Potencia baja.} Con 21 tareas, una tarea son unos 5 puntos y los intervalos de las
+    variantes del agente se superponen. Los 63 pares no son independientes: las semillas de una misma
+    tarea aciertan o fallan juntas.
+  \item \textbf{Siete comparaciones al 0,05, sin corregir.} Con Bonferroni (0,007) solo sobrevive libro
+    cerrado $\rightarrow$ base. No cambiamos el criterio después de medir, pero las mejoras de plan y de
+    las dos juntas hay que leerlas con eso en mente.
+  \item \textbf{Temperatura 0 no es determinista:} base corrida dos veces igual cambió 5 de 21 respuestas
+    (15 y 13 aciertos). Las referencias a temperatura 0 son una corrida más, no un valor fijo.
+  \item \textbf{El desarrollo quedó sobreajustado:} 5 vueltas sobre las mismas 21 tareas \cod{dev-*}
+    llevaron las dos juntas a 20 de 21 en desarrollo, contra 18,0 en las congeladas.
+  \item \textbf{Los «filtros salteados» no los medimos.} La afirmación decía que la verificación los baja;
+    el análisis no lo cuenta por separado.
+  \item \textbf{La verificación chequea coherencia, no verdad:} una receta equivocada con números que
+    salen de \cod{faltantes} pasa el chequeo.
+  \item \textbf{El dominio está acotado:} un léxico de unos 60 ingredientes, una sola heladera fija, una
+    sola fuente de recetas, y 14 recetas excluidas por cantidades absurdas («400 kg de nueces»).
+  \item \textbf{Todo es con \cod{qwen3:8b}.} No probamos modelos más chicos.
+\end{itemize}
+
+% =====================================================================
+\section{Qué alcanzamos}
+
+La propuesta no separó los objetivos en mínimo, esperado y ambicioso; los ordenamos acá con lo que
+prometía:
+
+\begin{itemize}
+  \item \textbf{Mínimo, cumplido:} el loop propio con trazas válidas en los dos dominios, el arreglo del
+    Bloque~1 explicado con la traza, las 21 tareas congeladas con respuestas verificadas y las dos líneas
+    de base.
+  \item \textbf{Esperado, cumplido a medias:} las dos decisiones medidas contra el agente sin ellas, con
+    cota de ruido y sin recortar nada del plan (también corrieron las dos juntas). La verificación cumplió
+    lo que prometía; el plan mejoró, pero no donde lo apuntamos.
+  \item \textbf{Ambicioso (las metas opcionales del enunciado), no:} no bajamos costo ni tiempo (el plan
+    duplica el tiempo), no probamos modelos chicos, herramientas en paralelo ni caché.
+\end{itemize}
+
+% =====================================================================
+\section{Uso de IA}
+
+Usamos Claude Code como asistente de código. Escribió la mayor parte del código, los tests, los notebooks
+y los textos del registro de decisiones, a partir de lo que le pedimos y de las trazas que corrimos.
+También escribió el generador de las tareas y sus respuestas, que revisamos y corregimos donde hacía
+falta. Ninguna se corrió con el modelo antes del tag. El grupo eligió el dominio y las decisiones, corrió
+todas las mediciones en Colab y leyó las trazas para decidir cada ajuste. El asistente nunca corrió el
+modelo del agente. En la limpieza del corpus ayudó a analizar y depurar los datos, pero el grupo dedicó
+mucho trabajo a analizarlos y a detectar cómo resolver cada problema. Este informe empezó como un
+borrador suyo y la terminación fue producción propia. Los pedidos principales, y qué aceptamos y
+descartamos de cada uno, están en \cod{registros\_desarrollo/}.
+
+% =====================================================================
+\clearpage
+\appendix
+\section*{Apéndices}
+\addcontentsline{toc}{section}{Apéndices}
+
+\begin{description}[style=nextline]
+  \item[A. Reproducibilidad.] Código medido: tag \cod{medicion-v1}. Trazas de las 58 corridas reportadas
+    en \cod{trazas/}, con su manifiesto (commit, config, versión de Ollama, digest del modelo y la GPU de
+    cada sesión). \cod{evaluar.py} las vuelve a puntuar sin el modelo (ver el README).
+  \item[B. Tablas completas.] \cod{resultados/analisis/} (tabla principal, pass@k, comparaciones, grupos
+    y el gráfico de la frontera \cod{acierto\_y\_costo.png}).
+  \item[C. pass@3 y pass\textasciicircum3.] Base 76\% / 57\%; plan 95\% / 62\%; verificación 81\% / 76\%;
+    las dos 95\% / 67\%.
+  \item[D. Tareas, desarrollo y corpus.] \cod{propuesta.md} (Anexos A a D) y
+    \cod{datos/normalizacion/RESUMEN.md}.
+  \item[E. Figuras complementarias.] Los resultados de la sección~\ref{sec:resultados} en gráfico. Repiten
+    números que ya están en las tablas o en el texto; ayudan a ver la forma.
+\end{description}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  estilo,
+  width=0.68\textwidth, height=4.8cm,
+  ybar, bar width=15pt,
+  ymin=0, ymax=21,
+  ytick={0,5,10,15,20},
+  ylabel={aciertos de 21 (media de 3 semillas)},
+  xtick={1,...,6},
+  xticklabels={libro cerrado,camino fijo,base,+ plan,+ verificación,+ las dos},
+  xmin=0.4, xmax=6.6,
+  enlarge x limits=false,
+  nodes near coords,
+  nodes near coords style={font=\footnotesize\bfseries,text=white,anchor=north,yshift=-2pt,
+    /pgf/number format/.cd,fixed,precision=1,use comma},
+  error bars/y dir=both, error bars/y explicit,
+  error bars/error bar style={tinta,thick},
+  error bars/error mark options={rotate=90,mark size=4pt,tinta},
+  legend style={at={(0.02,0.98)},anchor=north west},
+]
+  \addplot[bar shift=0pt,fill=lineabase,draw=none] coordinates {
+    (1,5) +- (0,0)
+    (2,15) +- (0,0)
+  };
+  \addplot[bar shift=0pt,fill=serieA,draw=none] coordinates {
+    (3,14)      += (0,1)    -= (0,1)
+    (4,17.333)  += (0,0.667) -= (0,1.333)
+    (5,16.333)  += (0,0.667) -= (0,0.333)
+    (6,18)      += (0,1)    -= (0,1)
+  };
+  \legend{línea de base,agente}
+\end{axis}
+\end{tikzpicture}
+\caption{Aciertos por variante. La barra es la media de las 3 semillas; el bigote va de la peor a la mejor
+semilla (la cota de ruido de la propuesta).}
+\label{fig:aciertos}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[
+  group style={group size=2 by 1, horizontal sep=1.8cm},
+  estilo,
+  width=0.37\textwidth, height=4.3cm,
+  ybar, bar width=10pt, ymin=0,
+  xtick={1,...,6},
+  xticklabels={libro cerrado,camino fijo,base,+ plan,+ verif.,+ las dos},
+  xticklabel style={rotate=35,anchor=north east,font=\scriptsize},
+  xmin=0.4, xmax=6.6, enlarge x limits=false,
+  nodes near coords,
+  nodes near coords style={font=\scriptsize,text=tinta},
+]
+  \nextgroupplot[title={tokens por tarea}, ymax=24000,
+    yticklabel style={/pgf/number format/.cd,1000 sep={.}},
+    scaled y ticks=false,
+    nodes near coords style={font=\tiny,text=tinta,/pgf/number format/.cd,1000 sep={.}}]
+  \addplot[bar shift=0pt,fill=lineabase,draw=none] coordinates {(1,351) (2,958)};
+  \addplot[bar shift=0pt,fill=serieA,draw=none] coordinates {(3,18947) (4,18709) (5,20708) (6,18775)};
+
+  \nextgroupplot[title={segundos por tarea}, ymax=28,
+    nodes near coords style={font=\scriptsize,text=tinta,/pgf/number format/.cd,fixed,precision=1,use comma}]
+  \addplot[bar shift=0pt,fill=lineabase,draw=none] coordinates {(1,0.3) (2,2.5)};
+  \addplot[bar shift=0pt,fill=serieA,draw=none] coordinates {(3,12.0) (4,22.6) (5,12.2) (6,23.8)};
+\end{groupplot}
+\end{tikzpicture}
+\caption{Costo por tarea. El plan no gasta más tokens que base: lo que cuesta es el doble de tiempo.}
+\label{fig:costo}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  estilo,
+  ymajorgrids=false, xmajorgrids,
+  width=0.6\textwidth, height=5.4cm,
+  xbar, bar width=7pt,
+  xmin=-15, xmax=42,
+  xlabel={pares tarea-semilla},
+  xtick={-10,0,10,20,30,40},
+  xticklabel={\pgfmathparse{abs(\tick)}\pgfmathprintnumber{\pgfmathresult}},
+  ytick={1,...,7},
+  y dir=reverse,
+  yticklabels={
+    base $\rightarrow$ plan ($p$ = 0{,}031),
+    base $\rightarrow$ verificación ($p$ = 0{,}065),
+    base $\rightarrow$ las dos ($p$ = 0{,}012),
+    plan $\rightarrow$ las dos ($p$ = 0{,}754),
+    verificación $\rightarrow$ las dos ($p$ = 0{,}227),
+    camino fijo $\rightarrow$ base ($p$ = 0{,}664),
+    libro cerrado $\rightarrow$ base ($p$ $<$ 0{,}001)},
+  ymin=0.4, ymax=7.6,
+  axis y line*=left,
+  legend style={at={(0.98,0.03)},anchor=south east},
+  nodes near coords,
+  nodes near coords style={font=\scriptsize,text=tinta},
+  point meta=explicit,
+  extra x ticks={0}, extra x tick labels={},
+  extra x tick style={grid style={tinta2,thick}},
+]
+  \addplot[bar shift=0pt,fill=serieA,draw=none] coordinates {
+    (14,1) [14] (9,2) [9] (16,3) [16] (6,4) [6] (8,5) [8] (9,6) [9] (38,7) [38]};
+  \addplot[bar shift=0pt,fill=serieB,draw=none,
+    nodes near coords style={anchor=east}] coordinates {
+    (-4,1) [4] (-2,2) [2] (-4,3) [4] (-4,4) [4] (-3,5) [3] (-12,6) [12] (-11,7) [11]};
+  \legend{gana la segunda,pierde la segunda}
+\end{axis}
+\end{tikzpicture}
+\caption{Las comparaciones declaradas, par por par. A la derecha, los pares que la segunda variante
+resuelve y la primera no; a la izquierda, al revés. Los pares empatados no cuentan.}
+\label{fig:comparaciones}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  estilo,
+  width=0.65\textwidth, height=4.6cm,
+  ybar, bar width=9pt,
+  ymin=0, ymax=105,
+  ylabel={\% de las 21 tareas},
+  xtick=data,
+  symbolic x coords={base,plan,verif,ambas},
+  xticklabels={base,+ plan,+ verificación,+ las dos},
+  enlarge x limits=0.18,
+  nodes near coords,
+  nodes near coords style={font=\tiny,text=tinta,/pgf/number format/.cd,fixed,precision=0},
+  legend style={at={(0.5,1.03)},anchor=south,legend columns=3},
+]
+  \addplot[fill=serieA,draw=none] coordinates {(base,66.7) (plan,82.5) (verif,77.8) (ambas,85.7)};
+  \addplot[fill=serieB,draw=none] coordinates {(base,76.2) (plan,95.2) (verif,81.0) (ambas,95.2)};
+  \addplot[fill=serieC,draw=none] coordinates {(base,57.1) (plan,61.9) (verif,76.2) (ambas,66.7)};
+  \legend{por intento,pass@3 (alguna semilla),pass\textasciicircum3 (las tres semillas)}
+\end{axis}
+\end{tikzpicture}
+\caption{Acierto por intento, pass@3 y pass\textasciicircum3 de las variantes del agente. La
+verificación es la más estable: la distancia entre pass@3 y pass\textasciicircum3 es la menor. Las líneas
+de base no cambian entre semillas (libro cerrado 24\%, camino fijo 71\% en las tres medidas).}
+\label{fig:passk}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[
+  group style={group size=3 by 1, horizontal sep=1.1cm},
+  estilo,
+  width=0.31\textwidth, height=4.3cm,
+  ybar, bar width=7pt, ymin=0,
+  xtick={1,...,6},
+  xticklabels={libro cerrado,camino fijo,base,+ plan,+ verif.,+ las dos},
+  xticklabel style={rotate=45,anchor=north east,font=\scriptsize},
+  xmin=0.4, xmax=6.6, enlarge x limits=false,
+  nodes near coords,
+  nodes near coords style={font=\scriptsize,text=tinta},
+]
+  \nextgroupplot[title={dentro del esquema (de 39)}, ymax=44, ylabel={aciertos (3 semillas)}]
+  \addplot[bar shift=0pt,fill=lineabase,draw=none] coordinates {(1,0) (2,36)};
+  \addplot[bar shift=0pt,fill=serieA,draw=none] coordinates {(3,33) (4,36) (5,31) (6,36)};
+
+  \nextgroupplot[title={fuera del esquema (de 15)}, ymax=17]
+  \addplot[bar shift=0pt,fill=lineabase,draw=none] coordinates {(1,6) (2,0)};
+  \addplot[bar shift=0pt,fill=serieA,draw=none] coordinates {(3,8) (4,11) (5,9) (6,10)};
+
+  \nextgroupplot[title={imposibles (de 9)}, ymax=10.2]
+  \addplot[bar shift=0pt,fill=lineabase,draw=none] coordinates {(1,9) (2,9)};
+  \addplot[bar shift=0pt,fill=serieA,draw=none] coordinates {(3,1) (4,5) (5,9) (6,8)};
+\end{groupplot}
+\end{tikzpicture}
+\caption{Aciertos por grupo. Cada panel tiene su propia escala: el máximo es el total del grupo. Gris:
+líneas de base; azul: agente.}
+\label{fig:grupos}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  estilo,
+  width=0.45\textwidth, height=4cm,
+  ybar, bar width=20pt,
+  ymin=0, ymax=30,
+  ytick={0,10,20,30},
+  ylabel={aciertos de 30},
+  xtick={1,2,3},
+  xticklabels={libro cerrado,agente antes,agente después},
+  xmin=0.4, xmax=3.6, enlarge x limits=false,
+  nodes near coords,
+  nodes near coords style={font=\footnotesize,text=tinta},
+]
+  \addplot[bar shift=0pt,fill=lineabase,draw=none] coordinates {(1,5)};
+  \addplot[bar shift=0pt,fill=serieA!45,draw=none] coordinates {(2,16)};
+  \addplot[bar shift=0pt,fill=serieA,draw=none] coordinates {(3,21)};
+\end{axis}
+\end{tikzpicture}
+\caption{Bloque 1 (Mundial): el arreglo del loop, leído de las trazas, sube de 16 a 21 aciertos sobre 30
+con un tercio menos de llamadas.}
+\label{fig:bloque1}
+\end{figure}
+
+\end{document}
