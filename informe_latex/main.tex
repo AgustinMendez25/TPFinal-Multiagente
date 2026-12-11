@@ -54,20 +54,20 @@
 
 \begin{titlepage}
     \centering
-    
+
     \vspace*{1cm}
-    
+
     {\huge \textbf{Trabajo Práctico Final \\ Inteligencia Artificial y Sistemas Multiagente} \par}
 
     \vspace{2cm}
 
     {\Large Universidad Torcuato Di Tella\par}
-    
+
     \vspace{2cm}
     {\Large Benjamín Ledesma \\ Candelaria Luna \\ Agustín Méndez \\ Lucia Pizi \par}
-    
+
     \vfill
-    
+
     {\large \textbf{Fecha de entrega:} 15 de Diciembre, 2026 \par}
 \end{titlepage}
 
@@ -75,37 +75,37 @@
 \section{Problema y brecha}
 
 Una persona tiene en la heladera ingredientes con cantidades y fechas de vencimiento, cocina para un
-número dado de personas y a veces tiene una dieta (vegetariana, sin lactosa\ldots). Quiere saber
-\textbf{qué receta concreta puede hacer, qué le falta comprar y en qué cantidad}. Un buscador de recetas
+número dado de personas y a veces tiene que seguir una determinada dieta (vegetariana, sin lactosa\ldots). Quiere saber
+\textbf{qué receta concreta puede hacer con los ingredientes que tiene, qué le falta comprar y en qué cantidad}. Un buscador de recetas
 no cruza el inventario con las cantidades escaladas, y un modelo de 8B a libro cerrado inventa recetas y
 cantidades.
 
 Los datos provienen de  \emph{RecetasDeLaAbuela}: 3.184 recetas de
-recetasgratis.net con \textbf{una sola unidad por ingrediente}, que normalizamos para facilitar las comparaciones. La heladera es fija y es estado de la sesión: 10 ingredientes,
+recetasgratis.net con \textbf{una sola unidad por ingrediente}, que normalizamos para facilitar las comparaciones. La heladera es fija y es un estado de la sesión. Contiene 10 ingredientes,
 con algunos de ellos siendo prioritarios y con vencimiento en los próximos días.
 
-Limpiar el corpus fue uno de los desafíos más largos del trabajo. De las 18.187 recetas del sitio, 12.473
+Limpiar el corpus fue el primer desafío del trabajo. De las 18.187 recetas del sitio, 12.473
 traían comensales, duración y al menos tres ingredientes, y solo 5.197 tenían todos sus ingredientes
-reconocidos por nuestro léxico. Las cantidades venían en unidades mezcladas («1 lata», «un trozo», «una
-pizca», «200 g»), y para cruzarlas con la heladera había que llevar cada ingrediente a una sola unidad.
-Armamos una tabla de 126 equivalencias (por ejemplo, una lata de leche evaporada son 410 ml) y con ella
+reconocidos por nuestro léxico. Las cantidades venían en unidades mezcladas (``1 lata'', ``un trozo'', ``una
+pizca'', ``200 g''), y para cruzarlas con la heladera había que llevar cada ingrediente a una sola unidad.
+Armamos una tabla de 126 equivalencias (por ejemplo, una cabeza de ajo son 10 dientes) con la que
 corregimos al menos una cantidad en 2.426 recetas. Descartamos 1.971 que tenían alguna línea imposible de
-convertir (sin cantidad, «una pizca», «un puñado») y 14 con cantidades absurdas. Quedaron 3.184.
+convertir (sin cantidad, ``una pizca'', ``un puñado''), apartamos 28 que dependían de una equivalencia dudosa y excluimos 14 con cantidades sin sentido. Nos quedaron 3.184.
 
 \paragraph{Las líneas de base y qué no resuelven} (21 tareas congeladas, media de 3 semillas):
 
 \begin{itemize}
-  \item \textbf{Libro cerrado} (el modelo sin herramientas, con la heladera en el prompt):
-    \textbf{5 de 21}. Acierta casi solo las imposibles: se niega, pero no puede citar una receta del
-    corpus.
+  \item \textbf{Libro cerrado} (el modelo sin herramientas, con la heladera en el prompt) acertó
+    \textbf{5 de 21}: las 3 imposibles, porque se niega, y 2 de las 5 fuera del esquema. No acierta
+    ninguna de las 13 dentro del esquema. No puede citar una receta del corpus.
   \item \textbf{Camino fijo} (una llamada que traduce la pregunta a campos y un pipeline sin loop:
     buscar $\rightarrow$ \cod{es\_apta} sobre las candidatas $\rightarrow$ \cod{faltantes} o
-    \cod{detalle\_receta} $\rightarrow$ plantilla): \textbf{15 de 21}, con 20 veces menos tokens que
+    \cod{detalle\_receta} $\rightarrow$ plantilla) acertó \textbf{15 de 21}, con 20 veces menos tokens que
     el agente. Resuelve 12 de las 13 tareas que entran en su esquema y \textbf{0 de las 5 que no}: las
-    que obligan a comparar candidatas («la que deja menos por comprar», «cuántas alcanzan»).
+    que obligan a comparar candidatas (``la que deja menos por comprar'', ``cuántas alcanzan'').
 \end{itemize}
 
-La brecha que puede cerrar un agente está en esas 5 tareas fuera del esquema y en negarse bien cuando los
+La brecha más importante que puede cerrar un agente está en esas 5 tareas fuera del esquema y en negarse bien cuando los
 datos no alcanzan.
 
 % =====================================================================
@@ -134,7 +134,7 @@ El agente es un loop propio (\cod{harness/bucle.py}), uno solo para los dos domi
 recetas cambian solo las herramientas y el prompt de sistema (\cod{harness/dominios.py}). En cada paso, el
 modelo lee la conversación entera y pide una herramienta; el loop la valida, la ejecuta y agrega el
 resultado a la conversación, hasta que el modelo llama a \cod{terminar}. La figura~\ref{fig:diseno}
-muestra ese ciclo; debajo explicamos cada parte.
+muestra ese ciclo.
 
 \begin{figure}[H]
 \centering
@@ -203,7 +203,7 @@ base.}
 
 \subsection{Cómo funciona el loop}
 
-\paragraph{Entrada y contexto.} El prompt de sistema trae las reglas del dominio y la heladera: los 10
+\paragraph{Entrada y contexto.} El prompt de sistema trae las reglas del dominio y la heladera que contiene los 10
 ingredientes con su cantidad y sus días hasta vencer, ordenados por vencimiento. Las fichas JSON de las
 herramientas van en cada llamada. En cada paso el modelo relee la conversación completa, sin resumen ni
 memoria aparte, así que el contexto se cuida: \cod{num\_ctx} fijo en 8192 (Ollama usa 4096 por defecto) y
@@ -271,7 +271,7 @@ porciones y el dato que no hay en las \textbf{21 preguntas congeladas}, que nunc
     a temperatura 0. 25 tandas, 2.343 llamadas al modelo, todas en una T4.
   \item \textbf{Cota de ruido y pruebas:} el rango de las 3 semillas (criterio de la propuesta) y el
     \textbf{test de signo} sobre los 63 pares tarea-semilla, con las 7 comparaciones declaradas antes de
-    medir. Además, el control «mismo gasto»: el voto de mayoría de las 3 corridas de base.
+    medir. Además, el control ``mismo gasto'': el voto de mayoría de las 3 corridas de base.
 \end{itemize}
 
 % =====================================================================
@@ -334,7 +334,7 @@ libro cerrado $\rightarrow$ base         & 38 & 11 & \textbf{$<$ 0,001} & +9,0 &
     segundo intento acertó. Es la variante más estable: pass\textasciicircum3 de 76\% (resuelve en las
     tres semillas 16 de 21; figura~\ref{fig:passk} del apéndice~E).
   \item \textbf{Plan y las dos juntas le ganan al agente base}, por encima de la cota y del test de
-    signo, y también al control «mismo gasto»: el voto de mayoría de 3 corridas de base acierta 14 de 21
+    signo, y también al control ``mismo gasto'': el voto de mayoría de 3 corridas de base acierta 14 de 21
     gastando 56.841 tokens por tarea; plan y las dos aciertan más con unos 18.700, un tercio.
     \textbf{El plan no gasta más tokens que base: lo que cuesta es el doble de tiempo}
     (tabla~\ref{tab:principal}; figura~\ref{fig:costo} del apéndice~E).
@@ -376,10 +376,11 @@ imposibles (3 $\times$ 3)          & 9  & 1  & 5  & 9  & 8 \\
     propuesta.
   \item \textbf{La verificación pierde un poco dentro del esquema} (31 contra 33 de 39): un rechazo que
     manda al modelo a reconsultar a veces termina en otra receta. No se distingue del ruido, pero va en la
-    dirección contraria a «sin perder aciertos».
-  \item \textbf{Fallas que no arreglamos:} la tarea de desarrollo «qué ingrediente vence primero»
-    (\cod{dev-020}) falló en las seis variantes en todas las vueltas, y 4 tareas congeladas terminaron en
-    \cod{error} (una por variante del agente).
+    dirección contraria a ``sin perder aciertos''.
+  \item \textbf{Fallas que no arreglamos:} la tarea de desarrollo ``qué ingrediente vence primero''
+    (\cod{dev-020}) falló en las seis variantes en todas las vueltas, y 4 corridas de tareas congeladas
+    terminaron en \cod{error}: 3 a temperatura 0,7 (una en base, una en plan y una en las dos) y 1 en la
+    referencia de verificación a temperatura 0.
 \end{itemize}
 
 \begin{figure}[H]
@@ -413,12 +414,12 @@ y en el notebook 01.
     (15 y 13 aciertos). Las referencias a temperatura 0 son una corrida más, no un valor fijo.
   \item \textbf{El desarrollo quedó sobreajustado:} 5 vueltas sobre las mismas 21 tareas \cod{dev-*}
     llevaron las dos juntas a 20 de 21 en desarrollo, contra 18,0 en las congeladas.
-  \item \textbf{Los «filtros salteados» no los medimos.} La afirmación decía que la verificación los baja;
+  \item \textbf{Los ``filtros salteados'' no los medimos.} La afirmación decía que la verificación los baja;
     el análisis no lo cuenta por separado.
   \item \textbf{La verificación chequea coherencia, no verdad:} una receta equivocada con números que
     salen de \cod{faltantes} pasa el chequeo.
-  \item \textbf{El dominio está acotado:} un léxico de unos 60 ingredientes, una sola heladera fija, una
-    sola fuente de recetas, y 14 recetas excluidas por cantidades absurdas («400 kg de nueces»).
+  \item \textbf{El dominio está acotado:} un léxico de 68 ingredientes, una sola heladera fija, una
+    sola fuente de recetas, y 14 recetas excluidas por cantidades absurdas (``400 kg de nueces'').
   \item \textbf{Todo es con \cod{qwen3:8b}.} No probamos modelos más chicos.
 \end{itemize}
 

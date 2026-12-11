@@ -11,32 +11,34 @@ Fecha de entrega: 15 de diciembre de 2026
 ## 1. Problema y brecha
 
 Una persona tiene en la heladera ingredientes con cantidades y fechas de vencimiento, cocina para un número
-dado de personas y a veces tiene una dieta (vegetariana, sin lactosa…). Quiere saber **qué receta concreta
-puede hacer, qué le falta comprar y en qué cantidad**. Un buscador de recetas no cruza el inventario con las
+dado de personas y a veces tiene que seguir una determinada dieta (vegetariana, sin lactosa…). Quiere saber
+**qué receta concreta puede hacer con los ingredientes que tiene, qué le falta comprar y en qué cantidad**. Un buscador de recetas no cruza el inventario con las
 cantidades escaladas, y un modelo de 8B a libro cerrado inventa recetas y cantidades.
 
 Los datos provienen de *RecetasDeLaAbuela*: 3.184 recetas de recetasgratis.net con **una sola unidad por
-ingrediente**, que normalizamos para facilitar las comparaciones. La heladera es fija y es estado de la
-sesión: 10 ingredientes, con algunos de ellos siendo prioritarios y con vencimiento en los próximos días.
+ingrediente**, que normalizamos para facilitar las comparaciones. La heladera es fija y es un estado de la
+sesión. Contiene 10 ingredientes, con algunos de ellos siendo prioritarios y con vencimiento en los próximos días.
 
-Limpiar el corpus fue uno de los desafíos más largos del trabajo. De las 18.187 recetas del sitio, 12.473
+Limpiar el corpus fue el primer desafío del trabajo. De las 18.187 recetas del sitio, 12.473
 traían comensales, duración y al menos tres ingredientes, y solo 5.197 tenían todos sus ingredientes
 reconocidos por nuestro léxico. Las cantidades venían en unidades mezcladas («1 lata», «un trozo», «una
 pizca», «200 g»), y para cruzarlas con la heladera había que llevar cada ingrediente a una sola unidad.
-Armamos una tabla de 126 equivalencias (por ejemplo, una lata de leche evaporada son 410 ml) y con ella
+Armamos una tabla de 126 equivalencias (por ejemplo, una cabeza de ajo son 10 dientes) con la que
 corregimos al menos una cantidad en 2.426 recetas. Descartamos 1.971 que tenían alguna línea imposible de
-convertir (sin cantidad, «una pizca», «un puñado») y 14 con cantidades absurdas. Quedaron 3.184.
+convertir (sin cantidad, «una pizca», «un puñado»), apartamos 28 que dependían de una equivalencia dudosa y
+excluimos 14 con cantidades sin sentido. Nos quedaron 3.184.
 
 **Las líneas de base y qué no resuelven** (21 tareas congeladas, media de 3 semillas):
 
-- **Libro cerrado** (el modelo sin herramientas, con la heladera en el prompt): **5 de 21**. Acierta casi
-  solo las imposibles: se niega, pero no puede citar una receta del corpus.
+- **Libro cerrado** (el modelo sin herramientas, con la heladera en el prompt) acertó **5 de 21**: las 3
+  imposibles, porque se niega, y 2 de las 5 fuera del esquema. No acierta ninguna de las 13 dentro del
+  esquema. No puede citar una receta del corpus.
 - **Camino fijo** (una llamada que traduce la pregunta a campos y un pipeline sin loop: buscar → `es_apta`
-  sobre las candidatas → `faltantes` o `detalle_receta` → plantilla): **15 de 21**, con 20 veces menos
+  sobre las candidatas → `faltantes` o `detalle_receta` → plantilla) acertó **15 de 21**, con 20 veces menos
   tokens que el agente. Resuelve 12 de las 13 tareas que entran en su esquema y **0 de las 5 que no**: las
   que obligan a comparar candidatas («la que deja menos por comprar», «cuántas alcanzan»).
 
-La brecha que puede cerrar un agente está en esas 5 tareas fuera del esquema y en negarse bien cuando los
+La brecha más importante que puede cerrar un agente está en esas 5 tareas fuera del esquema y en negarse bien cuando los
 datos no alcanzan.
 
 ## 2. Afirmación
@@ -59,8 +61,7 @@ esquema el plan pasa de 2,7 a 3,7 por semilla, una diferencia igual al rango de 
 El agente es un loop propio (`harness/bucle.py`), uno solo para los dos dominios: el Mundial y las recetas
 cambian solo las herramientas y el prompt de sistema (`harness/dominios.py`). En cada paso, el modelo lee la
 conversación entera y pide una herramienta; el loop la valida, la ejecuta y agrega el resultado a la
-conversación, hasta que el modelo llama a `terminar`. La figura 1 muestra ese ciclo; debajo explicamos cada
-parte.
+conversación, hasta que el modelo llama a `terminar`. La figura 1 muestra ese ciclo.
 
 ```mermaid
 flowchart LR
@@ -93,7 +94,7 @@ base.*
 
 ### 3.1 Cómo funciona el loop
 
-**Entrada y contexto.** El prompt de sistema trae las reglas del dominio y la heladera: los 10 ingredientes
+**Entrada y contexto.** El prompt de sistema trae las reglas del dominio y la heladera que contiene los 10 ingredientes
 con su cantidad y sus días hasta vencer, ordenados por vencimiento. Las fichas JSON de las herramientas van
 en cada llamada. En cada paso el modelo relee la conversación completa, sin resumen ni memoria aparte, así
 que el contexto se cuida: `num_ctx` fijo en 8192 (Ollama usa 4096 por defecto) y cada resultado de
@@ -221,8 +222,9 @@ tarea-semilla). La figura 5 del apéndice E las muestra par por par.
   a reconsultar a veces termina en otra receta. No se distingue del ruido, pero va en la dirección contraria
   a «sin perder aciertos».
 - **Fallas que no arreglamos:** la tarea de desarrollo «qué ingrediente vence primero» (`dev-020`) falló en
-  las seis variantes en todas las vueltas, y 4 tareas congeladas terminaron en `error` (una por variante del
-  agente).
+  las seis variantes en todas las vueltas, y 4 corridas de tareas congeladas terminaron en
+  `error`: 3 a temperatura 0,7 (una en base, una en plan y una en las dos) y 1 en la referencia de
+  verificación a temperatura 0.
 
 ![Acierto contra tokens por tarea](resultados/analisis/acierto_y_costo.png)
 
@@ -253,7 +255,7 @@ el tope de pasos), y pedía la misma llamada una y otra vez sobre un resultado r
   no lo cuenta por separado.
 - **La verificación chequea coherencia, no verdad:** una receta equivocada con números que salen de
   `faltantes` pasa el chequeo.
-- **El dominio está acotado:** un léxico de unos 60 ingredientes, una sola heladera fija, una sola fuente de
+- **El dominio está acotado:** un léxico de 68 ingredientes, una sola heladera fija, una sola fuente de
   recetas, y 14 recetas excluidas por cantidades absurdas («400 kg de nueces»).
 - **Todo es con `qwen3:8b`.** No probamos modelos más chicos.
 
