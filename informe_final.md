@@ -28,33 +28,32 @@ corregimos al menos una cantidad en 2.426 recetas. Descartamos 1.971 que tenían
 convertir (sin cantidad, «una pizca», «un puñado»), apartamos 28 que dependían de una equivalencia dudosa y
 excluimos 14 con cantidades sin sentido. Nos quedaron 3.184.
 
-**Las líneas de base y qué no resuelven** (21 tareas congeladas, media de 3 semillas):
+**Las líneas de base y qué no resuelven** (21 tareas congeladas, 3 semillas; las dos dan lo mismo en las
+tres):
 
-- **Libro cerrado** (el modelo sin herramientas, con la heladera en el prompt) acertó **5 de 21**: las 3
-  imposibles, porque se niega, y 2 de las 5 fuera del esquema. No acierta ninguna de las 13 dentro del
-  esquema. No puede citar una receta del corpus.
-- **Camino fijo** (una llamada que traduce la pregunta a campos y un pipeline sin loop: buscar → `es_apta`
-  sobre las candidatas → `faltantes` o `detalle_receta` → plantilla) acertó **15 de 21**, con 20 veces menos
-  tokens que el agente. Resuelve 12 de las 13 tareas que entran en su esquema y **0 de las 5 que no**: las
-  que obligan a comparar candidatas («la que deja menos por comprar», «cuántas alcanzan»).
+- **Libro cerrado** (sin herramientas, con la heladera en el prompt): **5 de 21**, las 3 imposibles, porque
+  se niega, y 2 fuera del esquema. Sin el corpus, no acierta ninguna de las 13 dentro del esquema.
+- **Camino fijo** (una llamada traduce la pregunta a campos y un pipeline sin loop: buscar → `es_apta` →
+  `faltantes` o `detalle_receta` → plantilla): **15 de 21**, con 20 veces menos tokens que el agente.
+  Resuelve las 3 imposibles y 12 de las 13 tareas que entran en su esquema, pero **ninguna de las 5 que
+  no**: las que obligan a comparar candidatas («la que deja menos por comprar», «cuántas alcanzan»).
 
 La brecha más importante que puede cerrar un agente está en esas 5 tareas fuera del esquema y en negarse bien cuando los
 datos no alcanzan.
 
 ## 2. Afirmación
 
-La que declaramos antes de medir (propuesta §9):
+La afirmación que declaramos antes de medir (propuesta 9), resumida: *Con la verificación en código antes
+de `terminar`, el agente baja las respuestas inventadas y los filtros salteados frente al agente sin
+verificación, sin perder aciertos en las respondibles. Con la planificación, sube el acierto en las 5 tareas
+fuera del esquema. Cada diferencia cuenta solo si supera el rango de las 3 semillas.*
 
-> *Con la verificación en código antes de `terminar`, el agente baja las respuestas inventadas y los
-> filtros salteados frente al agente sin verificación, sin perder aciertos en las respondibles. Con la
-> planificación, sube el acierto en las 5 tareas fuera del esquema. Cada diferencia cuenta solo si supera
-> el rango de las 3 semillas.*
-
-**Lo que sostienen los datos:** la primera mitad, sí: la verificación baja las respuestas inventadas de
-**8 a 0** sobre 9 imposibles (p = 0,008), sin perder aciertos en las respondibles (13,7 contra 13,3, dentro
-del ruido). La segunda mitad queda **refutada** por nuestro propio criterio: en las 5 tareas fuera del
-esquema el plan pasa de 2,7 a 3,7 por semilla, una diferencia igual al rango de las semillas y no mayor
-(p = 0,375). El plan sí mejora al agente en total, pero por otro lado ([sección 5](#5-resultados)).
+**Lo que sostienen los datos** es que la verificación cumple con las inventadas, ya que bajan de **8 a 0**
+sobre 9 imposibles (p = 0,008). En las respondibles no pierde: acierta 13,3 contra 13,7 de base, una
+diferencia menor a lo que varía base de una semilla a otra (de 12 a 15). La parte del plan queda
+**refutada** por nuestro propio criterio: fuera del esquema pasa de 2,7 a 3,7 aciertos por semilla, una
+diferencia que no supera el rango (p = 0,375). El plan sí mejora al agente en total, pero repartido entre
+todos los grupos de tareas ([sección 5](#5-resultados)).
 
 ## 3. Diseño
 
@@ -94,11 +93,11 @@ base.*
 
 ### 3.1 Cómo funciona el loop
 
-**Entrada y contexto.** El prompt de sistema trae las reglas del dominio y la heladera que contiene los 10 ingredientes
-con su cantidad y sus días hasta vencer, ordenados por vencimiento. Las fichas JSON de las herramientas van
-en cada llamada. En cada paso el modelo relee la conversación completa, sin resumen ni memoria aparte, así
-que el contexto se cuida: `num_ctx` fijo en 8192 (Ollama usa 4096 por defecto) y cada resultado de
-herramienta recortado a 4.000 caracteres, con un aviso de que pida algo más específico.
+**Entrada y contexto.** El prompt de sistema trae reglas del dominio y la heladera que contiene los 10
+ingredientes con su cantidad y sus días hasta vencer, ordenados por vencimiento. Las fichas JSON de las
+herramientas van en cada llamada. En cada paso el modelo relee la conversación completa, sin resumen ni
+memoria aparte, el contexto se cuida: `num_ctx` fijo en 8192 (Ollama usa 4096 por defecto) y cada resultado
+de herramienta recortado a 4.000 caracteres, con aviso de que pida algo más específico.
 
 **Llamadas.** Si el modelo escribe la llamada como texto en vez de mandarla en `tool_calls` (la falla que
 encontramos en el Bloque 1), el loop la **rescata** cuando hay exactamente una reconocible; si no, le manda
@@ -119,7 +118,7 @@ contra el generador de respuestas en **todo el corpus**, no solo en las tareas.
 
 *Tabla 1. Las cuatro herramientas del dominio de recetas.*
 
-| Herramienta | Qué hace |
+| Herramienta | Qué devuelve |
 |---|---|
 | `buscar_recetas(contiene, excluye)` | El total y las 10 más rápidas que llevan esos ingredientes |
 | `detalle_receta(receta_id, porciones)` | Los ingredientes, escalados a las porciones |
@@ -241,48 +240,58 @@ el tope de pasos), y pedía la misma llamada una y otra vez sobre un resultado r
 
 ## 6. Limitaciones
 
-- **Potencia baja.** Con 21 tareas, una tarea son unos 5 puntos y los intervalos de las variantes del agente
-  se superponen. Los 63 pares no son independientes: las semillas de una misma tarea aciertan o fallan
-  juntas.
-- **Siete comparaciones al 0,05, sin corregir.** Con Bonferroni (0,007) solo sobrevive libro cerrado →
-  base. No cambiamos el criterio después de medir, pero las mejoras de plan y de las dos juntas hay que
-  leerlas con eso en mente.
-- **Temperatura 0 no es determinista:** base corrida dos veces igual cambió 5 de 21 respuestas (15 y 13
-  aciertos). Las referencias a temperatura 0 son una corrida más, no un valor fijo.
-- **El desarrollo quedó sobreajustado:** 5 vueltas sobre las mismas 21 tareas `dev-*` llevaron las dos
-  juntas a 20 de 21 en desarrollo, contra 18,0 en las congeladas.
-- **Los «filtros salteados» no los medimos.** La afirmación decía que la verificación los baja; el análisis
-  no lo cuenta por separado.
-- **La verificación chequea coherencia, no verdad:** una receta equivocada con números que salen de
-  `faltantes` pasa el chequeo.
-- **El dominio está acotado:** un léxico de 68 ingredientes, una sola heladera fija, una sola fuente de
-  recetas, y 14 recetas excluidas por cantidades absurdas («400 kg de nueces»).
-- **Todo es con `qwen3:8b`.** No probamos modelos más chicos.
+El trabajo tiene algunas limitaciones que es importante tener en cuenta al interpretar los resultados:
+
+- **Tamaño de la evaluación:** se evaluaron solo 21 tareas, por lo que cada una representa aproximadamente
+  5 puntos porcentuales. Además, los intervalos de las variantes del agente se superponen y los 63 pares no
+  son independientes, ya que las semillas de una misma tarea tienden a acertar o fallar juntas.
+- **Comparaciones estadísticas:** realizamos siete comparaciones con un nivel de significancia del 5%, sin
+  aplicar una corrección por comparaciones múltiples. Las mejoras observadas en las otras variantes deben
+  interpretarse con cautela.
+- **Variabilidad del modelo:** incluso con temperatura 0, las respuestas no fueron siempre iguales. Al
+  repetir la ejecución del agente base, cambiaron 5 de las 21 respuestas (15 y 13 aciertos). Por lo tanto,
+  esas ejecuciones no pueden tomarse como resultados deterministas.
+- **Sobreajuste en desarrollo:** ajustamos el harness durante cinco vueltas sobre las mismas 21 tareas de
+  desarrollo. Esto pudo favorecer esas tareas: la variante con planificación y verificación llegó a 20 de
+  21 aciertos en desarrollo, frente a 18,0 en las tareas congeladas.
+- **Evaluación incompleta:** no medimos por separado si la verificación logra evitar que el agente saltee
+  filtros, aunque era parte de nuestra afirmación inicial.
+- **Alcance de la verificación:** el chequeo comprueba que la respuesta sea coherente con los resultados de
+  las herramientas, pero no garantiza que sea verdadera. Por ejemplo, podría aceptar una receta incorrecta
+  si sus cantidades coinciden con los datos devueltos por `faltantes`.
+- **Alcance del dominio:** trabajamos con un léxico de 68 ingredientes, una única heladera y una sola fuente
+  de recetas. Además, excluimos 14 recetas por contener cantidades sin sentido, como «400 kg de nueces».
+- **Modelo utilizado:** todas las pruebas se realizaron con `qwen3:8b`. No evaluamos el comportamiento con
+  modelos más pequeños.
 
 ## 7. Qué alcanzamos
 
-La propuesta no separó los objetivos en mínimo, esperado y ambicioso; los ordenamos acá con lo que
-prometía:
+Implementamos el loop propio y lo utilizamos en los dos dominios, junto con las trazas, las dos líneas de
+base y las 21 tareas de evaluación. También identificamos y corregimos los problemas del Bloque 1 a partir
+del análisis de las trazas.
 
-- **Mínimo, cumplido:** el loop propio con trazas válidas en los dos dominios, el arreglo del Bloque 1
-  explicado con la traza, las 21 tareas congeladas con respuestas verificadas y las dos líneas de base.
-- **Esperado, cumplido a medias:** las dos decisiones medidas contra el agente sin ellas, con cota de ruido
-  y sin recortar nada del plan (también corrieron las dos juntas). La verificación cumplió lo que
-  prometía; el plan mejoró, pero no donde lo apuntamos.
-- **Ambicioso (las metas opcionales del enunciado), no:** no bajamos costo ni tiempo (el plan duplica el
-  tiempo), no probamos modelos chicos, herramientas en paralelo ni caché.
+En cuanto a las mejoras propuestas, medimos el efecto de la planificación y la verificación por separado y
+en conjunto. La verificación logró reducir las respuestas inventadas, mientras que la planificación mejoró
+los resultados generales, aunque no específicamente en las tareas donde esperábamos que tuviera mayor
+impacto.
+
+Por otro lado, quedaron pendientes algunas de las mejoras opcionales del enunciado: reducir los costos y
+tiempos de ejecución, probar modelos más pequeños e incorporar herramientas en paralelo o caché. En
+particular, la planificación aumentó el tiempo de ejecución.
 
 ## 8. Uso de IA
 
-Usamos Claude Code como asistente de código. Escribió la mayor parte del código, los tests, los notebooks y
-los textos del registro de decisiones, a partir de lo que le pedimos y de las trazas que corrimos. También
-escribió el generador de las tareas y sus respuestas, que revisamos y corregimos donde hacía falta. Ninguna
-se corrió con el modelo antes del tag. El grupo eligió el dominio y las decisiones, corrió todas las
-mediciones en Colab y leyó las trazas para decidir cada ajuste. El asistente nunca corrió el modelo del
-agente. En la limpieza del corpus ayudó a analizar y depurar los datos, pero el grupo dedicó mucho trabajo a
-analizarlos y a detectar cómo resolver cada problema. Este informe empezó como un borrador suyo y la
-terminación fue producción propia. Los pedidos principales, y qué aceptamos y descartamos de cada uno, están
-en `registros_desarrollo/`.
+Utilizamos Claude Code como asistente durante el desarrollo. Nos ayudó a escribir la mayor parte del
+código, los tests, los notebooks y los textos del registro de decisiones, a partir de nuestras indicaciones
+y de las trazas que fuimos generando. También creó el generador de tareas y sus respuestas, que después
+revisamos y corregimos cuando fue necesario. Ninguna de esas tareas se ejecutó con el modelo antes de quedar
+definida. Las decisiones sobre el dominio y el desarrollo del trabajo fueron tomadas por el grupo. También
+nos encargamos de correr las mediciones en Colab y analizar las trazas para decidir qué ajustes realizar.
+Claude Code no ejecutó el modelo del agente. En la limpieza del corpus, nos ayudó a analizar los datos y
+detectar problemas, pero el análisis y la búsqueda de soluciones requirieron un trabajo importante por parte
+del grupo. Por último, este informe partió de un borrador generado con su ayuda, que revisamos y reescribimos
+hasta llegar a la versión final. En `registros_desarrollo/` dejamos documentados los principales pedidos y
+las decisiones sobre qué sugerencias aceptar o descartar.
 
 ## Apéndices
 
